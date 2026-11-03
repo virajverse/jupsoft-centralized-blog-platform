@@ -13,7 +13,8 @@
  *   blog.under_review     → Email Author: "Your article is under review"
  */
 
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { PrismaService } from '../../prisma/prisma.service';
 import { ConfigService } from '@nestjs/config';
 import { SESClient, SendEmailCommand } from '@aws-sdk/client-ses';
 import * as fs from 'fs';
@@ -169,7 +170,10 @@ export class EmailService {
   private fromAddress: string;
   private isEnabled: boolean;
 
-  constructor(private config: ConfigService) {
+  constructor(
+    private config: ConfigService,
+    @Optional() private readonly prisma?: PrismaService,
+  ) {
     const isTestEnv = process.env.NODE_ENV === 'test' || Boolean(process.env.JEST_WORKER_ID);
 
     let accessKeyId =
@@ -256,10 +260,85 @@ export class EmailService {
   }
 
   /**
+   * Helper to check if an SES error indicates a permanent bounce, rejection, or invalid mailbox.
+   */
+  private isSesRejectionError(msg: string): boolean {
+    const lower = (msg || '').toLowerCase();
+    return (
+      lower.includes('rejected') ||
+      lower.includes('bounce') ||
+      lower.includes('does not exist') ||
+      lower.includes('mailbox unavailable') ||
+      lower.includes('not verified') ||
+      lower.includes('blacklisted') ||
+      lower.includes('554 message rejected')
+    );
+  }
+
+  /**
+   * Centralized Deliverability & Anti-Bounce Suppression Guard.
+   * If email is recorded in suppressed_emails table or marked as bounced, dispatch is immediately blocked.
+   */
+  async isSuppressedOrBounced(email: string): Promise<boolean> {
+    const clean = (email || '').trim().toLowerCase();
+    if (!clean) return true;
+
+    if (this.prisma) {
+      try {
+        const suppressed = await (this.prisma as any).suppressedEmail.findUnique({
+          where: { email: clean },
+        });
+        if (suppressed) {
+          this.logger.warn(`[EmailService] Suppression Guard: Dispatch to ${clean} BLOCKED (Reason: ${suppressed.reason})`);
+          return true;
+        }
+      } catch {
+        // Fallback gracefully on DB read issue
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Record a bounced or rejected email in the database permanently to prevent any future dispatches.
+   */
+  async recordBounce(email: string, details?: string): Promise<void> {
+    const clean = (email || '').trim().toLowerCase();
+    if (!clean || !this.prisma) return;
+
+    try {
+      await (this.prisma as any).suppressedEmail.upsert({
+        where: { email: clean },
+        update: {
+          reason: 'bounced',
+          details: details || 'SES delivery rejection / bounce detected',
+          updatedAt: new Date(),
+        },
+        create: {
+          email: clean,
+          reason: 'bounced',
+          source: 'ses_auto_suppress',
+          details: details || 'SES delivery rejection / bounce detected',
+        },
+      });
+
+      await (this.prisma as any).user.updateMany({
+        where: { email: clean },
+        data: { emailDeliverability: 'bounced' },
+      });
+
+      this.logger.error(`[EmailService] Deliverability Guard: Permanently suppressed ${clean} in database (Zero-Bounce Guarantee).`);
+    } catch (dbErr) {
+      this.logger.error(`[EmailService] Failed to record bounce in database for ${clean}: ${(dbErr as Error).message}`);
+    }
+  }
+
+  /**
    * Send a workflow notification email.
    * Gracefully no-ops if SES is not configured.
    */
   async sendWorkflowNotification(payload: WorkflowEmailPayload): Promise<void> {
+    if (await this.isSuppressedOrBounced(payload.toEmail)) return;
     const template = EMAIL_TEMPLATES[payload.event];
     if (!template) {
       this.logger.debug(`No email template for event "${payload.event}" — skipping`);
@@ -304,6 +383,7 @@ export class EmailService {
    * Gracefully logs in dev mode if SES is not configured.
    */
   async sendPasswordResetEmail(payload: PasswordResetEmailPayload): Promise<void> {
+    if (await this.isSuppressedOrBounced(payload.toEmail)) return;
     const subject = 'Reset Your Blogary CMS Password';
     const htmlBody = this.buildPasswordResetHtml(payload);
     const textBody = this.buildPasswordResetText(payload);
@@ -340,6 +420,7 @@ export class EmailService {
    * Gracefully logs in dev mode if SES credentials are not set.
    */
   async sendUserCredentialsEmail(payload: UserCredentialsEmailPayload): Promise<boolean> {
+    if (await this.isSuppressedOrBounced(payload.toEmail)) return false;
     const isReset = Boolean(payload.isPasswordReset);
     const subject = isReset
       ? 'Your Blogary CMS Temporary Password Has Been Reset'
@@ -381,6 +462,7 @@ export class EmailService {
    * Dispatched whenever a blog is published on their domain.
    */
   async sendWebsiteOwnerPublishNotification(payload: WebsiteOwnerPublishEmailPayload): Promise<boolean> {
+    if (await this.isSuppressedOrBounced(payload.toEmail)) return false;
     const subject = `[${payload.websiteName}] New Article Live: "${payload.blogTitle}"`;
     const htmlBody = this.buildWebsiteOwnerPublishHtml(payload);
     const textBody = this.buildWebsiteOwnerPublishText(payload);
@@ -419,6 +501,7 @@ export class EmailService {
    * Dispatched to Content Writers and Website Admins when behind quota.
    */
   async sendTargetCadenceAlert(payload: TargetCadenceAlertEmailPayload): Promise<boolean> {
+    if (await this.isSuppressedOrBounced(payload.toEmail)) return false;
     const deficit = Math.max(0, payload.targetCount - payload.publishedCount);
     const isCritical = payload.pacingStatus === 'CRITICAL' || (payload.daysRemaining <= 7 && deficit > 0);
     const subject = isCritical
@@ -462,6 +545,7 @@ export class EmailService {
    * Dispatched on cycle boundaries summarizing monthly output, target completion, and analytics.
    */
   async sendMonthlyExecutiveDigest(payload: MonthlyExecutiveDigestEmailPayload): Promise<boolean> {
+    if (await this.isSuppressedOrBounced(payload.toEmail)) return false;
     const subject = `Monthly Executive Content Digest: ${payload.websiteName} - ${payload.cycleMonth}`;
     const htmlBody = this.buildMonthlyExecutiveDigestHtml(payload);
     const textBody = this.buildMonthlyExecutiveDigestText(payload);
@@ -500,6 +584,7 @@ export class EmailService {
    * Replaces individual per-website spam emails with a single unified overview.
    */
   async sendConsolidatedWeeklyDigest(payload: ConsolidatedWeeklyDigestEmailPayload): Promise<boolean> {
+    if (await this.isSuppressedOrBounced(payload.toEmail)) return false;
     const subject = `Weekly Multi-Site Content Digest: All Websites Performance (${payload.cycleMonth})`;
     const htmlBody = this.buildConsolidatedWeeklyDigestHtml(payload);
     const textBody = this.buildConsolidatedWeeklyDigestText(payload);

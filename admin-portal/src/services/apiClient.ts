@@ -9,7 +9,7 @@
 import {
   Blog, Website, Category, Tag, MediaItem, ActiveSession,
   UserAccount, RedirectItem, SystemAuditLog, BlogStatus, BlogSEO, BlogTranslation,
-  SupportTicket, TeamMemberTimeSpent, SystemNotification,
+  SupportTicket, TeamMemberTimeSpent, SystemNotification, SuppressedEmail,
 } from '../types';
 
 export type BlogTranslationPayload = Omit<Partial<BlogTranslation>, 'seo' | 'languageCode'> & {
@@ -1116,6 +1116,24 @@ class ApiClient {
     return this.request(`/admin/notifications/read-all${qs}`, {
       method: 'POST',
     });
+  }
+
+  async getSuppressedEmails(): Promise<SuppressedEmail[]> {
+    return this.request<SuppressedEmail[]>('/admin/websites/email-suppressions/list');
+  }
+
+  async addSuppressedEmail(email: string, reason?: string, details?: string): Promise<SuppressedEmail> {
+    return this.request<SuppressedEmail>('/admin/websites/email-suppressions', {
+      method: 'POST',
+      body: JSON.stringify({ email, reason, details }),
+    });
+  }
+
+  async deleteSuppressedEmail(email: string): Promise<{ success: boolean; email: string }> {
+    return this.request<{ success: boolean; email: string }>(
+      `/admin/websites/email-suppressions/${encodeURIComponent(email)}`,
+      { method: 'DELETE' }
+    );
   }
 }
 

@@ -252,4 +252,49 @@ export class WebsitesService implements OnModuleInit {
     this.supabaseSync?.deleteWebsite(id).catch(() => {});
     return { success: true, message: `Website tenant "${website.name}" removed.` };
   }
+
+  async listSuppressedEmails() {
+    return (this.prisma as any).suppressedEmail.findMany({
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async addSuppressedEmail(email: string, reason?: string, details?: string) {
+    const clean = (email || '').trim().toLowerCase();
+    if (!clean) throw new BadRequestException('Email is required');
+    const res = await (this.prisma as any).suppressedEmail.upsert({
+      where: { email: clean },
+      update: {
+        reason: reason || 'bounced',
+        details: details || 'Manually added to suppression database',
+        updatedAt: new Date(),
+      },
+      create: {
+        email: clean,
+        reason: reason || 'bounced',
+        source: 'admin_ui',
+        details: details || 'Manually added to suppression database',
+      },
+    });
+
+    await (this.prisma as any).user.updateMany({
+      where: { email: clean },
+      data: { emailDeliverability: reason === 'client_shield' ? 'client_only' : 'bounced' },
+    });
+
+    return res;
+  }
+
+  async deleteSuppressedEmail(email: string) {
+    const clean = (email || '').trim().toLowerCase();
+    if (!clean) throw new BadRequestException('Email is required');
+    await (this.prisma as any).suppressedEmail.deleteMany({
+      where: { email: clean },
+    });
+    await (this.prisma as any).user.updateMany({
+      where: { email: clean },
+      data: { emailDeliverability: 'active' },
+    });
+    return { success: true, email: clean };
+  }
 }

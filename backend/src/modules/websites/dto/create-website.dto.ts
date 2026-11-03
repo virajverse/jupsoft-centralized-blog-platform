@@ -100,6 +100,16 @@ export class CreateWebsiteDto {
   @IsOptional()
   defaultCoverUrl?: string;
 
+  @ApiProperty({ example: ['devops@jupsoft.com', '*@office.in'], required: false })
+  @IsArray()
+  @IsOptional()
+  excludedEmails?: string[];
+
+  @ApiProperty({ example: true, required: false, default: true })
+  @IsBoolean()
+  @IsOptional()
+  clientShieldEnabled?: boolean;
+
   @IsString()
   @IsOptional()
   apiKey?: string;
@@ -203,6 +213,16 @@ export class UpdateWebsiteDto {
   @IsString()
   @IsOptional()
   defaultCoverUrl?: string;
+
+  @ApiProperty({ example: ['devops@jupsoft.com', '*@office.in'], required: false })
+  @IsArray()
+  @IsOptional()
+  excludedEmails?: string[];
+
+  @ApiProperty({ example: true, required: false, default: true })
+  @IsBoolean()
+  @IsOptional()
+  clientShieldEnabled?: boolean;
 
   @ApiProperty({ required: false })
   @IsString()

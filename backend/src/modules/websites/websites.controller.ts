@@ -55,4 +55,25 @@ export class WebsitesController {
   ) {
     return this.websitesService.delete(id, user, ip);
   }
+
+  @Get('email-suppressions/list')
+  @Roles('Super Admin', 'Website Admin')
+  @ApiOperation({ summary: 'List all suppressed and bounced emails' })
+  async listSuppressions() {
+    return this.websitesService.listSuppressedEmails();
+  }
+
+  @Post('email-suppressions')
+  @Roles('Super Admin', 'Website Admin')
+  @ApiOperation({ summary: 'Add an email to permanent bounce/suppression list' })
+  async addSuppression(@Body() body: { email: string; reason?: string; details?: string }) {
+    return this.websitesService.addSuppressedEmail(body.email, body.reason, body.details);
+  }
+
+  @Delete('email-suppressions/:email')
+  @Roles('Super Admin', 'Website Admin')
+  @ApiOperation({ summary: 'Remove an email from suppression list' })
+  async deleteSuppression(@Param('email') email: string) {
+    return this.websitesService.deleteSuppressedEmail(email);
+  }
 }

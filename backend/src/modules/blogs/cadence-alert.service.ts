@@ -78,6 +78,7 @@ export class CadenceAlertService {
                 email: true,
                 name: true,
                 status: true,
+                emailDeliverability: true,
               },
             },
           },
@@ -204,21 +205,63 @@ export class CadenceAlertService {
       this.logger.error(`Failed to send consolidated super admin digest: ${(digestErr as Error).message}`);
     }
 
-    // Known bouncing / dummy emails to strictly skip
-    const KNOWN_BOUNCE_EMAILS = new Set([
-      'queennmarry@jupsoft.com',
-      'gdgoenkagurgaon@jupsoft.com',
-      'pinegrove@jupsoft.com',
-    ]);
+    // Database-Driven Deliverability & Anti-Bounce Suppression Engine (Zero Hardcoded Emails)
+    let suppressedSet = new Set<string>();
+    try {
+      if ((this.prisma as any)?.suppressedEmail?.findMany) {
+        const suppressedRecords = await (this.prisma as any).suppressedEmail.findMany({
+          select: { email: true, reason: true },
+        });
+        suppressedSet = new Set<string>(
+          (suppressedRecords || []).map((s: any) => (s.email || '').trim().toLowerCase()),
+        );
+      }
+    } catch (e) {
+      this.logger.warn(`Could not load suppressed emails from DB: ${(e as Error).message}`);
+    }
 
-    // Check if an email belongs to an external school/client office (client impression protection)
-    const isClientOfficeEmail = (email: string) => {
+    // Dynamic website-level exclusion pattern matcher (e.g. 'devops@jupsoft.com', '*@school.in', 'office@*')
+    const matchesExclusion = (email: string, excludedList?: string[]): boolean => {
+      if (!excludedList || !Array.isArray(excludedList) || excludedList.length === 0) return false;
+      const clean = email.trim().toLowerCase();
+      return excludedList.some((pattern) => {
+        const p = (pattern || '').trim().toLowerCase();
+        if (!p) return false;
+        if (p === clean) return true;
+        if (p.startsWith('*@')) return clean.endsWith(p.slice(1));
+        if (p.endsWith('@*')) return clean.startsWith(p.slice(0, -1));
+        return false;
+      });
+    };
+
+    // Client office pattern check (default fallback for client impression protection)
+    const isClientOfficePattern = (email: string) => {
       const lower = email.trim().toLowerCase();
       return (
         lower.includes('@gdgoenkagurugram.in') ||
         lower.includes('@gitarattan.com') ||
         lower.startsWith('office@')
       );
+    };
+
+    // Unified Deliverability Evaluator
+    const isEligibleForSiteDeficitAlert = (
+      email: string,
+      role: string,
+      status: string,
+      deliverability?: string,
+      siteExcludedList?: string[],
+      clientShieldEnabled: boolean = true,
+    ): boolean => {
+      const clean = email.trim().toLowerCase();
+      if (!clean) return false;
+      if (status !== 'active') return false; // Account suspended
+      if (deliverability === 'bounced' || deliverability === 'muted') return false; // Deliverability block
+      if (role === 'Developer' || clean.startsWith('devops@') || clean.startsWith('developer@')) return false; // Developer/DevOps technical bypass
+      if (suppressedSet.has(clean)) return false; // Database permanent bounce/suppression list
+      if (matchesExclusion(clean, siteExcludedList)) return false; // Dynamic Website-level exclusion list
+      if (clientShieldEnabled && (deliverability === 'client_only' || isClientOfficePattern(clean))) return false; // Client account protection
+      return true;
     };
 
     // Step 3: Send Focused Individual Website Cadence Alerts (Role-Filtered)
@@ -246,15 +289,19 @@ export class CadenceAlertService {
         const recipientEmails = new Set<string>();
         const recipientsList: Array<{ email: string; name: string; userId?: string; role?: string }> = [];
 
-        // Check website owner email: Only add if NOT an external school office email (protect client impression)
+        // Check website owner email using dynamic eligibility
         if (website.ownerEmail && website.ownerEmail.trim()) {
           const cleanOwner = website.ownerEmail.trim().toLowerCase();
           if (
-            !isClientOfficeEmail(cleanOwner) &&
             !superAdminRecipients.has(cleanOwner) &&
-            !cleanOwner.startsWith('devops@') &&
-            !cleanOwner.startsWith('developer@') &&
-            !KNOWN_BOUNCE_EMAILS.has(cleanOwner) &&
+            isEligibleForSiteDeficitAlert(
+              cleanOwner,
+              'Owner',
+              'active',
+              undefined,
+              (website as any).excludedEmails,
+              (website as any).clientShieldEnabled ?? true,
+            ) &&
             !recipientEmails.has(cleanOwner)
           ) {
             recipientEmails.add(cleanOwner);
@@ -272,16 +319,19 @@ export class CadenceAlertService {
           if (!u || !u.email) continue;
           const clean = u.email.trim().toLowerCase();
 
-          // Exclusion rules:
-          if (u.status !== 'active') continue; // Skip suspended/inactive
-          if (clean.startsWith('devops@') || clean.startsWith('developer@')) continue; // Skip DevOps & Developers
-          if (assignment.role === 'Developer') continue;
-          if (KNOWN_BOUNCE_EMAILS.has(clean)) continue; // Skip known bouncing
-          if (isClientOfficeEmail(clean)) continue; // Skip client office
           if (superAdminRecipients.has(clean)) continue; // Already received consolidated digest
+          if (!['Website Admin', 'Role Admin', 'Editor', 'Content Writer'].includes(assignment.role)) continue;
 
-          // Only include Website Admins, Role Admins, Editors, and Content Writers for this specific site
-          if (['Website Admin', 'Role Admin', 'Editor', 'Content Writer'].includes(assignment.role)) {
+          if (
+            isEligibleForSiteDeficitAlert(
+              clean,
+              assignment.role,
+              u.status,
+              (u as any).emailDeliverability,
+              (website as any).excludedEmails,
+              (website as any).clientShieldEnabled ?? true,
+            )
+          ) {
             if (!recipientEmails.has(clean)) {
               recipientEmails.add(clean);
               recipientsList.push({

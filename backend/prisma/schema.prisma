@@ -38,6 +38,8 @@ model Website {
   recipientScope        String    @default("all_stakeholders") // all_stakeholders | owner_only | owner_and_admins | custom_list
   defaultCoverUrl       String    @default("")
   lastTargetAlertSentAt DateTime?
+  excludedEmails        String[]  @default([])
+  clientShieldEnabled   Boolean   @default(true)
 
   blogs               Blog[]
   categories          Category[]
@@ -61,6 +63,7 @@ model User {
   linkedinUrl   String    @default("")
   twitterUrl    String    @default("")
   status        String    @default("active") // active | suspended
+  emailDeliverability String    @default("active") // active | bounced | muted | client_only
   lastLoginIp   String    @default("")
   loginAttempts Int       @default(0)
   lockoutUntil  DateTime?
@@ -451,4 +454,17 @@ model SystemNotification {
   @@index([userId, isRead])
   @@index([websiteId])
   @@map("system_notifications")
+}
+
+model SuppressedEmail {
+  id        String   @id @default(uuid())
+  email     String   @unique
+  reason    String   @default("bounced") // bounced | complaint | manual_block | client_shield
+  source    String   @default("system") // ses_auto_suppress | admin_ui | audit
+  details   String?  @default("")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([email])
+  @@map("suppressed_emails")
 }

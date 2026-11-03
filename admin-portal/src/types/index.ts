@@ -46,6 +46,8 @@ export interface Website {
   recipientScope?: string;
   defaultCoverUrl?: string;
   lastTargetAlertSentAt?: string;
+  excludedEmails?: string[];
+  clientShieldEnabled?: boolean;
   createdAt: string;
   _count?: {
     blogs?: number;
@@ -233,6 +235,7 @@ export interface UserAccount {
   role?: UserRole;
   roles?: string[];
   status: 'active' | 'suspended';
+  emailDeliverability?: 'active' | 'bounced' | 'muted' | 'client_only';
   reportsTo?: string;
   lastLoginIp: string;
   createdAt: string;
@@ -327,6 +330,11 @@ export interface SystemNotification {
     logoUrl?: string;
   };
 }
-
-
-
+export interface SuppressedEmail {
+  id: string;
+  email: string;
+  reason: string;
+  source: string;
+  details?: string;
+  createdAt: string;
+}

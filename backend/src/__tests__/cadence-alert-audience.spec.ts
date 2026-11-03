@@ -37,6 +37,12 @@ describe('CadenceAlertService - Audience Filtration & Anti-Spam Architecture', (
       systemNotification: {
         create: jest.fn().mockResolvedValue({}),
       },
+      suppressedEmail: {
+        findMany: jest.fn().mockResolvedValue([
+          { email: 'queennmarry@jupsoft.com', reason: 'bounced' },
+          { email: 'pinegrove@jupsoft.com', reason: 'bounced' },
+        ]),
+      },
     };
 
     service = new CadenceAlertService(

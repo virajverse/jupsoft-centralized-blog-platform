@@ -5,7 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { useBlogStore } from '../../store/useBlogStore';
 import { useShallow } from 'zustand/react/shallow';
 import { useQueryState } from '../../hooks/useQueryState';
-import { Website, LanguageCode } from '../../types';
+import { Website, LanguageCode, SuppressedEmail } from '../../types';
 import { apiClient } from '../../services/apiClient';
 import { resolveMediaUrl } from '../../utils/mediaUtils';
 import { 
@@ -108,6 +108,12 @@ export const SettingsView: React.FC = () => {
   const [isLoadingSettings, setIsLoadingSettings] = useState(true);
 
   useEffect(() => {
+    apiClient.getSuppressedEmails()
+      .then((res) => { if (Array.isArray(res)) setSuppressedList(res); })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
     let active = true;
     queueMicrotask(() => {
       if (active) setIsLoadingSettings(true);
@@ -189,6 +195,9 @@ export const SettingsView: React.FC = () => {
   const [editTargetAlertSchedule, setEditTargetAlertSchedule] = useState<string>(activeSite?.targetAlertSchedule || 'weekly_monday');
   const [editDigestSchedule, setEditDigestSchedule] = useState<string>(activeSite?.digestSchedule || 'first_of_month');
   const [editRecipientScope, setEditRecipientScope] = useState<string>(activeSite?.recipientScope || 'all_stakeholders');
+  const [editExcludedEmails, setEditExcludedEmails] = useState<string[]>(activeSite?.excludedEmails || []);
+  const [editClientShieldEnabled, setEditClientShieldEnabled] = useState<boolean>(activeSite?.clientShieldEnabled ?? true);
+  const [suppressedList, setSuppressedList] = useState<SuppressedEmail[]>([]);
   const [targetPreset, setTargetPreset] = useState<string>(
     [5, 10, 15, 20, 30].includes(activeSite?.monthlyBlogTarget ?? 15) ? String(activeSite?.monthlyBlogTarget ?? 15) : 'custom'
   );
@@ -216,6 +225,8 @@ export const SettingsView: React.FC = () => {
     setEditTargetAlertSchedule(activeSite.targetAlertSchedule || 'weekly_monday');
     setEditDigestSchedule(activeSite.digestSchedule || 'first_of_month');
     setEditRecipientScope(activeSite.recipientScope || 'all_stakeholders');
+    setEditExcludedEmails(activeSite.excludedEmails || []);
+    setEditClientShieldEnabled(activeSite.clientShieldEnabled ?? true);
     setTargetPreset(
       [5, 10, 15, 20, 30].includes(activeSite.monthlyBlogTarget ?? 15)
         ? String(activeSite.monthlyBlogTarget ?? 15)
@@ -223,24 +234,43 @@ export const SettingsView: React.FC = () => {
     );
   }
 
-  // Automated Email Routing & Anti-Spam Guardrail Audit Engine (Golden Rules 1-4)
+  // Automated Email Routing & Dynamic Deliverability Engine (Zero Hardcoded Emails)
   const audienceAudit = useMemo(() => {
     if (!activeSite) {
       return {
         directRecipients: [] as Array<{ email: string; name: string; role: string; reason: string }>,
         consolidatedRecipients: [] as Array<{ email: string; name: string; role: string; reason: string }>,
-        guardedRecipients: [] as Array<{ email: string; name: string; role: string; guardType: string; guardLabel: string; reason: string }>,
+        guardedRecipients: [] as Array<{
+          email: string;
+          name: string;
+          role: string;
+          guardType: string;
+          guardLabel: string;
+          reason: string;
+          canRestore?: boolean;
+          canUnblock?: boolean;
+        }>,
         stats: { direct: 0, consolidated: 0, guarded: 0 },
       };
     }
 
-    const KNOWN_BOUNCE = new Set([
-      'queennmarry@jupsoft.com',
-      'gdgoenkagurgaon@jupsoft.com',
-      'pinegrove@jupsoft.com',
-    ]);
+    const suppressedSet = new Set<string>(
+      suppressedList.map((s) => (s.email || '').trim().toLowerCase())
+    );
 
-    const isClientOffice = (email: string) => {
+    const isExcludedForSite = (email: string) => {
+      const clean = email.trim().toLowerCase();
+      return editExcludedEmails.some((pattern) => {
+        const p = (pattern || '').trim().toLowerCase();
+        if (!p) return false;
+        if (p === clean) return true;
+        if (p.startsWith('*@')) return clean.endsWith(p.slice(1));
+        if (p.endsWith('@*')) return clean.startsWith(p.slice(0, -1));
+        return false;
+      });
+    };
+
+    const isClientOfficePattern = (email: string) => {
       const lower = email.trim().toLowerCase();
       return (
         lower.includes('@gdgoenkagurugram.in') ||
@@ -259,14 +289,14 @@ export const SettingsView: React.FC = () => {
     const superAdminEmails = new Set<string>();
 
     users.forEach((u) => {
-      const emailLower = u.email.trim().toLowerCase();
+      const emailLower = (u.email || '').trim().toLowerCase();
       const isSuper =
         u.role === 'Super Admin' ||
         u.roleAssignments?.['all'] === 'Super Admin' ||
         Object.values(u.roleAssignments || {}).includes('Super Admin');
 
       if (isSuper && u.status === 'active') {
-        if (!emailLower.startsWith('devops@') && !emailLower.startsWith('developer@')) {
+        if (!emailLower.startsWith('devops@') && !emailLower.startsWith('developer@') && !suppressedSet.has(emailLower)) {
           if (!superAdminEmails.has(emailLower)) {
             superAdminEmails.add(emailLower);
             consolidatedRecipients.push({
@@ -292,12 +322,17 @@ export const SettingsView: React.FC = () => {
     // Add configured website owner if valid
     if (editOwnerEmail && editOwnerEmail.trim()) {
       const ownerLower = editOwnerEmail.trim().toLowerCase();
+      const isClient = editClientShieldEnabled && (isClientOfficePattern(ownerLower));
+      const isExcluded = isExcludedForSite(ownerLower);
+      const isBounced = suppressedSet.has(ownerLower);
+
       if (
-        !isClientOffice(ownerLower) &&
+        !isClient &&
+        !isExcluded &&
+        !isBounced &&
         !superAdminEmails.has(ownerLower) &&
         !ownerLower.startsWith('devops@') &&
-        !ownerLower.startsWith('developer@') &&
-        !KNOWN_BOUNCE.has(ownerLower)
+        !ownerLower.startsWith('developer@')
       ) {
         directEmails.add(ownerLower);
         directRecipients.push({
@@ -312,18 +347,19 @@ export const SettingsView: React.FC = () => {
     // Role-based recipient scope filtering
     if (editRecipientScope !== 'owner_only') {
       users.forEach((u) => {
-        const emailLower = u.email.trim().toLowerCase();
+        const emailLower = (u.email || '').trim().toLowerCase();
         if (directEmails.has(emailLower) || superAdminEmails.has(emailLower)) return;
 
         // Skip inactive/suspended
         if (u.status !== 'active') return;
         // Skip DevOps & Developer technical accounts
-        if (emailLower.startsWith('devops@') || emailLower.startsWith('developer@')) return;
-        if (u.role === 'Developer') return;
-        // Skip known bounce
-        if (KNOWN_BOUNCE.has(emailLower)) return;
-        // Skip client school office
-        if (isClientOffice(emailLower)) return;
+        if (emailLower.startsWith('devops@') || emailLower.startsWith('developer@') || u.role === 'Developer') return;
+        // Skip permanent bounces
+        if (suppressedSet.has(emailLower) || u.emailDeliverability === 'bounced' || u.emailDeliverability === 'muted') return;
+        // Skip excluded for this site
+        if (isExcludedForSite(emailLower)) return;
+        // Skip client school office if client shield is enabled
+        if (editClientShieldEnabled && (u.emailDeliverability === 'client_only' || isClientOfficePattern(emailLower))) return;
 
         const roleOnSite = u.roleAssignments?.[activeSite.id] || (u.roleAssignments?.['all'] !== 'Super Admin' ? u.roleAssignments?.['all'] : undefined) || u.role;
 
@@ -349,16 +385,22 @@ export const SettingsView: React.FC = () => {
       email: string;
       name: string;
       role: string;
-      guardType: 'DEVOPS' | 'DEVELOPER' | 'CLIENT_SHIELD' | 'SUSPENDED' | 'BOUNCE_PROTECT';
+      guardType: 'DEVOPS' | 'DEVELOPER' | 'CLIENT_SHIELD' | 'SUSPENDED' | 'BOUNCE_PROTECT' | 'SITE_EXCLUDED';
       guardLabel: string;
       reason: string;
+      canRestore?: boolean;
+      canUnblock?: boolean;
     }> = [];
 
+    const guardedEmails = new Set<string>();
+
     users.forEach((u) => {
-      const emailLower = u.email.trim().toLowerCase();
+      const emailLower = (u.email || '').trim().toLowerCase();
+      if (guardedEmails.has(emailLower)) return;
 
       // Suspended Accounts
       if (u.status === 'suspended') {
+        guardedEmails.add(emailLower);
         guardedRecipients.push({
           email: u.email,
           name: u.name,
@@ -370,21 +412,39 @@ export const SettingsView: React.FC = () => {
         return;
       }
 
-      // Known Bouncing Mailboxes
-      if (KNOWN_BOUNCE.has(emailLower)) {
+      // Permanent Bounced Mailboxes in suppression list
+      if (suppressedSet.has(emailLower) || u.emailDeliverability === 'bounced') {
+        guardedEmails.add(emailLower);
         guardedRecipients.push({
           email: u.email,
           name: u.name,
           role: u.role || 'Member',
           guardType: 'BOUNCE_PROTECT',
-          guardLabel: 'Reputation Guard',
-          reason: 'Non-existent mailbox. Suppressed to protect AWS SES bounce rate below 0.25%.',
+          guardLabel: 'Permanent Bounce Block',
+          reason: 'Non-existent or failing mailbox in suppression DB. Blocked permanently (Zero SES bounce rate).',
+          canUnblock: true,
+        });
+        return;
+      }
+
+      // Explicitly Muted / Excluded for this site
+      if (isExcludedForSite(emailLower)) {
+        guardedEmails.add(emailLower);
+        guardedRecipients.push({
+          email: u.email,
+          name: u.name,
+          role: u.role || 'Member',
+          guardType: 'SITE_EXCLUDED',
+          guardLabel: 'Website Excluded',
+          reason: `Manually muted for ${activeSite.name} in Cadence Settings.`,
+          canRestore: true,
         });
         return;
       }
 
       // DevOps Accounts
       if (emailLower.startsWith('devops@')) {
+        guardedEmails.add(emailLower);
         guardedRecipients.push({
           email: u.email,
           name: u.name,
@@ -403,6 +463,7 @@ export const SettingsView: React.FC = () => {
         u.roleAssignments?.[activeSite.id] === 'Developer' ||
         u.roleAssignments?.['all'] === 'Developer'
       ) {
+        guardedEmails.add(emailLower);
         guardedRecipients.push({
           email: u.email,
           name: u.name,
@@ -414,42 +475,55 @@ export const SettingsView: React.FC = () => {
         return;
       }
 
-      // Client / School Office Accounts
-      if (isClientOffice(emailLower)) {
+      // Client / School Office Accounts (Client Shield)
+      if (editClientShieldEnabled && (u.emailDeliverability === 'client_only' || isClientOfficePattern(emailLower))) {
+        guardedEmails.add(emailLower);
         guardedRecipients.push({
           email: u.email,
           name: u.name,
           role: 'Client / External Desk',
           guardType: 'CLIENT_SHIELD',
           guardLabel: 'Client Shield',
-          reason: 'External school mailbox. Protected from internal quota shortfall alerts (receives positive published alerts only).',
+          reason: 'External school mailbox. Protected from negative deficit alerts (receives positive published alerts only).',
         });
         return;
       }
     });
 
-    // Check if configured owner email triggered an exclusion rule
+    // Also check configured owner email if guarded
     if (editOwnerEmail && editOwnerEmail.trim()) {
       const ownerLower = editOwnerEmail.trim().toLowerCase();
-      if (isClientOffice(ownerLower) && !guardedRecipients.some((g) => g.email.toLowerCase() === ownerLower)) {
-        guardedRecipients.push({
-          email: editOwnerEmail.trim(),
-          name: editOwnerName || 'Owner Email',
-          role: 'Client Office',
-          guardType: 'CLIENT_SHIELD',
-          guardLabel: 'Client Shield',
-          reason: 'Configured owner is an external school client. Protected from internal deficit alerts.',
-        });
-      }
-      if (KNOWN_BOUNCE.has(ownerLower) && !guardedRecipients.some((g) => g.email.toLowerCase() === ownerLower)) {
-        guardedRecipients.push({
-          email: editOwnerEmail.trim(),
-          name: editOwnerName || 'Owner Email',
-          role: 'Unreachable Mailbox',
-          guardType: 'BOUNCE_PROTECT',
-          guardLabel: 'Reputation Guard',
-          reason: 'Configured owner email is an unreachable address. Suppressed to prevent SES bounces.',
-        });
+      if (!guardedEmails.has(ownerLower) && !directEmails.has(ownerLower)) {
+        if (suppressedSet.has(ownerLower)) {
+          guardedRecipients.push({
+            email: editOwnerEmail.trim(),
+            name: editOwnerName || 'Owner Email',
+            role: 'Unreachable Mailbox',
+            guardType: 'BOUNCE_PROTECT',
+            guardLabel: 'Permanent Bounce Block',
+            reason: 'Mailbox in suppression database. Suppressed to prevent SES bounces.',
+            canUnblock: true,
+          });
+        } else if (isExcludedForSite(ownerLower)) {
+          guardedRecipients.push({
+            email: editOwnerEmail.trim(),
+            name: editOwnerName || 'Owner Email',
+            role: 'Website Excluded',
+            guardType: 'SITE_EXCLUDED',
+            guardLabel: 'Website Excluded',
+            reason: `Explicitly excluded in website Cadence Settings.`,
+            canRestore: true,
+          });
+        } else if (editClientShieldEnabled && isClientOfficePattern(ownerLower)) {
+          guardedRecipients.push({
+            email: editOwnerEmail.trim(),
+            name: editOwnerName || 'Owner Email',
+            role: 'Client Office',
+            guardType: 'CLIENT_SHIELD',
+            guardLabel: 'Client Shield',
+            reason: 'Configured owner is an external school client. Protected from internal deficit alerts.',
+          });
+        }
       }
     }
 
@@ -463,7 +537,51 @@ export const SettingsView: React.FC = () => {
         guarded: guardedRecipients.length,
       },
     };
-  }, [activeSite, users, editOwnerEmail, editOwnerName, editRecipientScope]);
+  }, [activeSite, users, editOwnerEmail, editOwnerName, editRecipientScope, editExcludedEmails, editClientShieldEnabled, suppressedList]);
+
+  // Interactive UI Actions
+  const handleExcludeEmail = (email: string) => {
+    const clean = email.trim().toLowerCase();
+    if (!clean) return;
+    if (!editExcludedEmails.map((e) => e.toLowerCase()).includes(clean)) {
+      setEditExcludedEmails([...editExcludedEmails, clean]);
+      showNotification(`Muted ${clean} from direct cadence alerts for this site`, 'info');
+    }
+  };
+
+  const handleRestoreEmail = (email: string) => {
+    const clean = email.trim().toLowerCase();
+    setEditExcludedEmails(editExcludedEmails.filter((e) => e.toLowerCase() !== clean));
+    showNotification(`Restored ${clean} to direct cadence alerts`, 'success');
+  };
+
+  const handlePermanentlyBlockBounce = async (email: string) => {
+    const clean = email.trim().toLowerCase();
+    if (!clean) return;
+    try {
+      await apiClient.addSuppressedEmail(clean, 'bounced', 'Marked as permanently bounced by Admin');
+      setSuppressedList((prev) => [
+        ...prev.filter((s) => s.email.toLowerCase() !== clean),
+        { id: clean, email: clean, reason: 'bounced', source: 'admin_ui', details: 'Marked by Admin', createdAt: new Date().toISOString() },
+      ]);
+      showNotification(`Permanently suppressed ${clean} from all future emails`, 'warning');
+    } catch {
+      showNotification(`Failed to suppress ${clean}`, 'warning');
+    }
+  };
+
+  const handleUnblockSuppressed = async (email: string) => {
+    const clean = email.trim().toLowerCase();
+    if (!clean) return;
+    try {
+      await apiClient.deleteSuppressedEmail(clean);
+      setSuppressedList((prev) => prev.filter((s) => s.email.toLowerCase() !== clean));
+      showNotification(`Removed ${clean} from deliverability suppression block`, 'success');
+    } catch {
+      showNotification(`Failed to unblock ${clean}`, 'warning');
+    }
+  };
+
 
   const handleSaveProfile = async () => {
     if (!activeSite) return;
@@ -493,6 +611,8 @@ export const SettingsView: React.FC = () => {
         targetAlertSchedule: editTargetAlertSchedule,
         digestSchedule: editDigestSchedule,
         recipientScope: editRecipientScope,
+        excludedEmails: editExcludedEmails,
+        clientShieldEnabled: editClientShieldEnabled,
         defaultCoverUrl: activeSite.defaultCoverUrl || '',
       });
       showNotification('Website profile & publishing cadence saved to database!', 'success');
@@ -1422,6 +1542,48 @@ export const SettingsView: React.FC = () => {
                 </p>
               </div>
 
+              {/* Muted / Excluded Email Patterns for this Website */}
+              <div className="md:col-span-2">
+                <label className="text-slate-700 dark:text-slate-300 font-semibold block mb-1">
+                  Muted &amp; Excluded Emails for this Website (Comma-separated, supports wildcards e.g. devops@jupsoft.com, *@school.in)
+                </label>
+                <input
+                  type="text"
+                  disabled={!isSuperAdmin}
+                  value={editExcludedEmails.join(', ')}
+                  onChange={(e) => setEditExcludedEmails(e.target.value.split(',').map((s) => s.trim()).filter(Boolean))}
+                  placeholder="e.g. devops@jupsoft.com, test@*, *@client.in"
+                  className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3.5 py-2 text-slate-900 dark:text-slate-100 font-mono text-xs focus:outline-none focus:ring-1 focus:ring-slate-400"
+                />
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Dynamically saved to database. Addresses matching these patterns will never receive deficit shortfall emails for this website.
+                </p>
+              </div>
+
+              {/* Client Brand Shield Toggle */}
+              <div className="md:col-span-2">
+                <div className="flex items-center justify-between p-3.5 bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
+                  <div>
+                    <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 block">
+                      Client Brand Shield (External School Protection)
+                    </span>
+                    <span className="text-[11px] text-slate-500">
+                      When enabled, external school clients only receive positive celebration emails when blogs are published, never negative internal deficit alerts.
+                    </span>
+                  </div>
+                  <label className="relative inline-flex items-center cursor-pointer shrink-0 ml-3">
+                    <input
+                      type="checkbox"
+                      disabled={!isSuperAdmin}
+                      checked={editClientShieldEnabled}
+                      onChange={(e) => setEditClientShieldEnabled(e.target.checked)}
+                      className="sr-only peer"
+                    />
+                    <div className="w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer dark:bg-slate-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all dark:border-slate-600 peer-checked:bg-emerald-600"></div>
+                  </label>
+                </div>
+              </div>
+
               {/* Cadence Alerts Enabled Toggle */}
               <div className="md:col-span-2">
                 <div className="flex items-center justify-between p-3.5 bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
@@ -1498,9 +1660,29 @@ export const SettingsView: React.FC = () => {
                               <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 truncate mb-1">
                                 {r.email}
                               </div>
-                              <div className="text-[9.5px] text-blue-600 dark:text-blue-400 font-medium">
+                              <div className="text-[9.5px] text-blue-600 dark:text-blue-400 font-medium mb-1.5">
                                 {r.reason}
                               </div>
+                              {isSuperAdmin && (
+                                <div className="flex items-center justify-between pt-1 border-t border-blue-100/60 dark:border-blue-900/30">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleExcludeEmail(r.email)}
+                                    title="Mute this recipient for this website"
+                                    className="text-[10px] px-2 py-0.5 rounded font-bold bg-slate-100 hover:bg-rose-100 text-slate-600 hover:text-rose-700 border border-slate-200 hover:border-rose-300 transition-colors cursor-pointer"
+                                  >
+                                    Mute / Exclude
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handlePermanentlyBlockBounce(r.email)}
+                                    title="Permanently block this email across entire system"
+                                    className="text-[9px] px-1.5 py-0.5 rounded font-semibold text-rose-500 hover:text-rose-700 hover:underline cursor-pointer"
+                                  >
+                                    Report Bounce
+                                  </button>
+                                </div>
+                              )}
                             </div>
                           ))
                         ) : (
@@ -1604,9 +1786,33 @@ export const SettingsView: React.FC = () => {
                               <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 truncate mb-1">
                                 {r.email}
                               </div>
-                              <div className="text-[9.5px] text-slate-600 dark:text-slate-400">
+                              <div className="text-[9.5px] text-slate-600 dark:text-slate-400 mb-1.5">
                                 {r.reason}
                               </div>
+                              {isSuperAdmin && (r.canRestore || r.canUnblock) && (
+                                <div className="flex items-center justify-end pt-1 border-t border-amber-100/60 dark:border-amber-900/30">
+                                  {r.canRestore && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRestoreEmail(r.email)}
+                                      title="Restore direct alerts for this user"
+                                      className="text-[10px] px-2 py-0.5 rounded font-bold bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 transition-colors cursor-pointer"
+                                    >
+                                      Restore Alerts
+                                    </button>
+                                  )}
+                                  {r.canUnblock && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleUnblockSuppressed(r.email)}
+                                      title="Unblock mailbox from deliverability suppression list"
+                                      className="text-[10px] px-2 py-0.5 rounded font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 transition-colors cursor-pointer"
+                                    >
+                                      Unblock Mailbox
+                                    </button>
+                                  )}
+                                </div>
+                              )}
                             </div>
                           ))
                         ) : (
