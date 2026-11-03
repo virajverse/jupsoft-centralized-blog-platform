@@ -112,6 +112,27 @@ export interface MonthlyExecutiveDigestEmailPayload {
   portalUrl?: string;
 }
 
+export interface WebsiteCadenceSummary {
+  websiteName: string;
+  websiteDomain: string;
+  targetCount: number;
+  publishedCount: number;
+  deficit: number;
+  underReviewCount: number;
+  draftsCount: number;
+  pacingStatus: 'BEHIND' | 'CRITICAL' | 'ON_TRACK';
+  recommendedWeeklyPace: number;
+}
+
+export interface ConsolidatedWeeklyDigestEmailPayload {
+  toEmail: string;
+  toName: string;
+  cycleMonth: string;
+  daysRemaining: number;
+  websites: WebsiteCadenceSummary[];
+  portalUrl?: string;
+}
+
 // Map status transitions to email subjects and human-readable messages
 const EMAIL_TEMPLATES: Record<string, { subject: string; headline: string; bodyLine: string }> = {
   'Under Review': {
@@ -469,6 +490,44 @@ export class EmailService {
     } catch (err) {
       this.logger.error(
         `[EmailService] SES Monthly Executive Digest failed to ${payload.toEmail}: ${(err as Error).message}`,
+      );
+      return false;
+    }
+  }
+
+  /**
+   * Send a consolidated weekly multi-site digest to Super Administrators.
+   * Replaces individual per-website spam emails with a single unified overview.
+   */
+  async sendConsolidatedWeeklyDigest(payload: ConsolidatedWeeklyDigestEmailPayload): Promise<boolean> {
+    const subject = `Weekly Multi-Site Content Digest: All Websites Performance (${payload.cycleMonth})`;
+    const htmlBody = this.buildConsolidatedWeeklyDigestHtml(payload);
+    const textBody = this.buildConsolidatedWeeklyDigestText(payload);
+
+    if (!this.isEnabled || !this.sesClient) {
+      this.logger.warn(`Consolidated Weekly Digest skipped to ${payload.toEmail}: AWS SES is not configured.`);
+      return false;
+    }
+
+    try {
+      const command = new SendEmailCommand({
+        Source: `Blogary Executive Digest <${this.fromAddress}>`,
+        Destination: { ToAddresses: [payload.toEmail] },
+        Message: {
+          Subject: { Data: subject, Charset: 'UTF-8' },
+          Body: {
+            Html: { Data: htmlBody, Charset: 'UTF-8' },
+            Text: { Data: textBody, Charset: 'UTF-8' },
+          },
+        },
+      });
+
+      await this.sesClient.send(command);
+      this.logger.log(`[EmailService] Consolidated Weekly Digest sent via SES -> ${payload.toEmail} (${payload.websites.length} websites summarized)`);
+      return true;
+    } catch (err) {
+      this.logger.error(
+        `[EmailService] SES Consolidated Weekly Digest failed to ${payload.toEmail}: ${(err as Error).message}`,
       );
       return false;
     }
@@ -1373,6 +1432,170 @@ export class EmailService {
     ]
       .filter((l) => l !== undefined && l !== '')
       .join('\n');
+  }
+
+  // ─── Consolidated Weekly Digest Templates ──────────────────────────────────
+
+  private buildConsolidatedWeeklyDigestHtml(payload: ConsolidatedWeeklyDigestEmailPayload): string {
+    const portalUrl = (payload.portalUrl || 'https://blogary.jupsoft.com').replace(/\/+$/, '');
+    const dashboardUrl = `${portalUrl}/dashboard`;
+    const workflowUrl = `${portalUrl}/workflow`;
+
+    const siteRows = payload.websites
+      .map((site) => {
+        let statusBadge = `<span style="background-color: #dcfce7; color: #16a34a; padding: 4px 8px; border-radius: 6px; font-weight: 700; font-size: 11px;">ON TRACK</span>`;
+        if (site.pacingStatus === 'CRITICAL') {
+          statusBadge = `<span style="background-color: #fee2e2; color: #dc2626; padding: 4px 8px; border-radius: 6px; font-weight: 700; font-size: 11px;">CRITICAL</span>`;
+        } else if (site.pacingStatus === 'BEHIND') {
+          statusBadge = `<span style="background-color: #fef3c7; color: #d97706; padding: 4px 8px; border-radius: 6px; font-weight: 700; font-size: 11px;">BEHIND</span>`;
+        }
+
+        const pct = site.targetCount > 0 ? Math.min(100, Math.round((site.publishedCount / site.targetCount) * 100)) : 100;
+
+        return `<tr>
+          <td style="padding: 12px 14px; border-bottom: 1px solid #f1f5f9; font-size: 13px; font-weight: 600; color: #0f172a;">
+            ${this.escapeHtml(site.websiteName)}
+            <div style="font-size: 11px; font-weight: 400; color: #64748b; margin-top: 2px;">${this.escapeHtml(site.websiteDomain)}</div>
+          </td>
+          <td style="padding: 12px 14px; border-bottom: 1px solid #f1f5f9; font-size: 13px; color: #334155; text-align: center;">
+            <strong>${site.publishedCount}</strong> / ${site.targetCount}
+            <div style="font-size: 11px; color: #64748b;">(${pct}%)</div>
+          </td>
+          <td style="padding: 12px 14px; border-bottom: 1px solid #f1f5f9; font-size: 13px; color: ${site.deficit > 0 ? '#dc2626' : '#16a34a'}; text-align: center; font-weight: 700;">
+            ${site.deficit > 0 ? `${site.deficit} needed` : 'Goal Met'}
+          </td>
+          <td style="padding: 12px 14px; border-bottom: 1px solid #f1f5f9; font-size: 12px; color: #475569; text-align: center;">
+            ${site.underReviewCount} review &bull; ${site.draftsCount} drafts
+          </td>
+          <td style="padding: 12px 14px; border-bottom: 1px solid #f1f5f9; text-align: center;">
+            ${statusBadge}
+          </td>
+        </tr>`;
+      })
+      .join('\n');
+
+    return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Weekly Multi-Site Content Digest</title>
+  <style>
+    body { margin: 0 !important; padding: 0 !important; -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }
+    table { border-collapse: collapse; mso-table-lspace: 0pt; mso-table-rspace: 0pt; }
+    @media only screen and (max-width: 600px) {
+      .email-wrapper { padding: 8px 4px !important; }
+      .email-container { width: 100% !important; max-width: 100% !important; border-radius: 8px !important; }
+      .content-cell { padding: 18px 14px !important; }
+    }
+  </style>
+</head>
+<body style="margin: 0; padding: 0; background-color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="email-wrapper" style="background-color: #f8fafc; padding: 24px 12px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="680" cellpadding="0" cellspacing="0" class="email-container" style="max-width: 680px; width: 100%; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);">
+          
+          <!-- Header -->
+          <tr>
+            <td style="background-color: #0f172a; padding: 24px 28px; border-bottom: 1px solid #1e293b;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                <tr>
+                  <td>
+                    <div style="font-size: 13px; font-weight: 700; color: #38bdf8; text-transform: uppercase; letter-spacing: 1.2px; margin-bottom: 4px;">Executive Master Digest</div>
+                    <div style="font-size: 20px; font-weight: 800; color: #ffffff; letter-spacing: -0.3px;">Multi-Site Publishing Performance</div>
+                    <div style="font-size: 12px; color: #94a3b8; margin-top: 4px;">${this.escapeHtml(payload.cycleMonth)} &bull; ${payload.daysRemaining} Days Remaining in Current Cycle</div>
+                  </td>
+                  <td align="right">
+                    <span style="display: inline-block; background-color: #1e293b; border: 1px solid #334155; color: #f8fafc; font-size: 11px; font-weight: 700; padding: 6px 12px; border-radius: 20px;">SUPER ADMIN</span>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Content Body -->
+          <tr>
+            <td class="content-cell" style="padding: 24px 28px;">
+              <p style="color: #334155; font-size: 14px; line-height: 1.6; margin: 0 0 18px 0;">
+                Hello <strong>${this.escapeHtml(payload.toName || 'Administrator')}</strong>, here is your weekly centralized overview across all active managed websites:
+              </p>
+
+              <!-- Table -->
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; margin-bottom: 24px;">
+                <thead>
+                  <tr style="background-color: #f8fafc; border-bottom: 1px solid #e2e8f0;">
+                    <th style="padding: 10px 14px; text-align: left; font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase;">Website</th>
+                    <th style="padding: 10px 14px; text-align: center; font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase;">Published / Goal</th>
+                    <th style="padding: 10px 14px; text-align: center; font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase;">Deficit</th>
+                    <th style="padding: 10px 14px; text-align: center; font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase;">Pipeline</th>
+                    <th style="padding: 10px 14px; text-align: center; font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase;">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${siteRows}
+                </tbody>
+              </table>
+
+              <!-- Action CTAs -->
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-bottom: 20px;">
+                <tr>
+                  <td align="center">
+                    <a href="${dashboardUrl}" style="display: inline-block; background-color: #2563eb; color: #ffffff; text-decoration: none; padding: 10px 22px; border-radius: 6px; font-size: 13px; font-weight: 700; margin-right: 10px;">Open Central Dashboard</a>
+                    <a href="${workflowUrl}" style="display: inline-block; background-color: #f1f5f9; color: #1e293b; border: 1px solid #cbd5e1; text-decoration: none; padding: 10px 22px; border-radius: 6px; font-size: 13px; font-weight: 700;">Workflow Board</a>
+                  </td>
+                </tr>
+              </table>
+
+              <!-- Notice -->
+              <div style="background-color: #f8fafc; border-left: 3px solid #2563eb; padding: 12px 16px; border-radius: 4px; font-size: 12px; color: #475569; line-height: 1.5;">
+                <strong>Consolidated Anti-Spam Notice:</strong> This single master report consolidates all website quotas into one email to eliminate multiple inbox alerts for Super Administrators.
+              </div>
+            </td>
+          </tr>
+
+          <!-- Footer -->
+          <tr>
+            <td style="background-color: #f8fafc; border-top: 1px solid #e2e8f0; padding: 16px 28px; text-align: center;">
+              <p style="color: #94a3b8; font-size: 11px; line-height: 1.5; margin: 0;">
+                Automated weekly cadence report dispatched by Jupsoft Centralized Blog Platform.
+              </p>
+            </td>
+          </tr>
+
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+  }
+
+  private buildConsolidatedWeeklyDigestText(payload: ConsolidatedWeeklyDigestEmailPayload): string {
+    const portalUrl = (payload.portalUrl || 'https://blogary.jupsoft.com').replace(/\/+$/, '');
+
+    const lines = [
+      `Weekly Multi-Site Content Digest (${payload.cycleMonth})`,
+      `Days Remaining: ${payload.daysRemaining} days`,
+      ``,
+      `Hello ${payload.toName || 'Administrator'},`,
+      `Here is your multi-tenant publishing summary across all active websites:`,
+      ``,
+    ];
+
+    for (const site of payload.websites) {
+      lines.push(`• ${site.websiteName} (${site.websiteDomain})`);
+      lines.push(`  Goal: ${site.publishedCount}/${site.targetCount} | Deficit: ${site.deficit} | Status: ${site.pacingStatus}`);
+      lines.push(`  Pipeline: ${site.underReviewCount} under review, ${site.draftsCount} drafts`);
+      lines.push(``);
+    }
+
+    lines.push(`Open Dashboard: ${portalUrl}/dashboard`);
+    lines.push(`Workflow Board: ${portalUrl}/workflow`);
+    lines.push(``);
+    lines.push(`Sent by Jupsoft Centralized Blog Platform`);
+
+    return lines.join('\n');
   }
 
   private escapeHtml(str: string): string {

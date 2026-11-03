@@ -236,8 +236,61 @@ describe('EmailService', () => {
       });
       expect(digestRes).toBe(false);
 
+      const consolidatedRes = await unconfiguredSvc.sendConsolidatedWeeklyDigest({
+        toEmail: 'super@dev.test',
+        toName: 'Super Admin',
+        cycleMonth: 'November 2026',
+        daysRemaining: 27,
+        websites: [],
+      });
+      expect(consolidatedRes).toBe(false);
+
       // When unconfigured, no SES calls made
       expect(sendSpy).not.toHaveBeenCalled();
+    });
+
+    it('sends consolidated weekly multi-site digest to Super Admin when configured', async () => {
+      const svc = buildService('AKIA_REAL_KEY', 'real-secret-value');
+
+      const result = await svc.sendConsolidatedWeeklyDigest({
+        toEmail: 'virajverse016@gmail.com',
+        toName: 'Viraj',
+        cycleMonth: 'November 2026',
+        daysRemaining: 27,
+        websites: [
+          {
+            websiteName: 'Jupsoft Cloud',
+            websiteDomain: 'jupsoft.com',
+            targetCount: 15,
+            publishedCount: 10,
+            deficit: 5,
+            underReviewCount: 2,
+            draftsCount: 3,
+            pacingStatus: 'BEHIND',
+            recommendedWeeklyPace: 2,
+          },
+          {
+            websiteName: 'DigifyNext',
+            websiteDomain: 'digifynext.com',
+            targetCount: 20,
+            publishedCount: 20,
+            deficit: 0,
+            underReviewCount: 0,
+            draftsCount: 1,
+            pacingStatus: 'ON_TRACK',
+            recommendedWeeklyPace: 0,
+          },
+        ],
+      });
+
+      expect(result).toBe(true);
+      expect(sendSpy).toHaveBeenCalledTimes(1);
+      const commandArgs = (SendEmailCommand as unknown as jest.Mock).mock.calls[0][0];
+      expect(commandArgs.Destination.ToAddresses).toContain('virajverse016@gmail.com');
+      expect(commandArgs.Message.Subject.Data).toContain('Weekly Multi-Site Content Digest');
+      expect(commandArgs.Message.Body.Html.Data).toContain('Jupsoft Cloud');
+      expect(commandArgs.Message.Body.Html.Data).toContain('DigifyNext');
+      expect(commandArgs.Message.Body.Html.Data).toContain('ON TRACK');
     });
   });
 });

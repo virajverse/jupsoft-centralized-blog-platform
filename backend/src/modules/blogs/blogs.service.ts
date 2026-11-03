@@ -1367,7 +1367,7 @@ export class BlogsService {
                 },
                 include: {
                   user: {
-                    select: { id: true, email: true, name: true },
+                    select: { id: true, email: true, name: true, status: true },
                   },
                 },
               },
@@ -1453,11 +1453,26 @@ export class BlogsService {
 
       // Priority 3: Assigned Website Admins / Super Admins (Fallback if no owner email configured)
       if (recipients.length === 0 && website.userRoleAssignments && website.userRoleAssignments.length > 0) {
+        const KNOWN_BOUNCE_EMAILS = new Set([
+          'queennmarry@jupsoft.com',
+          'gdgoenkagurgaon@jupsoft.com',
+          'pinegrove@jupsoft.com',
+        ]);
+
         for (const assignment of website.userRoleAssignments) {
           const u = assignment.user;
-          if (u?.email && u.email.includes('@') && !recipients.some((r) => r.email === u.email.toLowerCase())) {
+          const cleanEmail = u?.email?.toLowerCase()?.trim();
+          if (
+            cleanEmail &&
+            cleanEmail.includes('@') &&
+            ((u as any)?.status ? (u as any).status === 'active' : true) &&
+            !cleanEmail.startsWith('devops@') &&
+            !cleanEmail.startsWith('developer@') &&
+            !KNOWN_BOUNCE_EMAILS.has(cleanEmail) &&
+            !recipients.some((r) => r.email === cleanEmail)
+          ) {
             recipients.push({
-              email: u.email.toLowerCase(),
+              email: cleanEmail,
               name: u.name,
               userId: u.id,
             });
