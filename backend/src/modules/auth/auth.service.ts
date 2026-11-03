@@ -90,9 +90,23 @@ export class AuthService {
   }
 
   async login(dto: LoginDto, ipAddress: string, userAgent?: string) {
+    const cleanIp = (ipAddress || '').replace(/^::ffff:/, '').trim();
+    const normalizedEmail = dto.email.toLowerCase().trim();
+
+    // 0. Redis IP Lockout & Network Ban Guard (Instant 0-delay CPU defense)
+    if (cleanIp) {
+      const isIpLocked = await this.redis.get<string>(`auth:lockout:${cleanIp}:${normalizedEmail}`);
+      const isIpBanned = await this.redis.get<string>(`auth:banned_ip:${cleanIp}`);
+      if (isIpLocked || isIpBanned) {
+        throw new ForbiddenException(
+          'Too many failed login attempts from this network. Account locked for 15 minutes.',
+        );
+      }
+    }
+
     // 1. Parallel fetch: User record + In-memory / L2 cached websites prefetch
     const userPromise = this.prisma.user.findUnique({
-      where: { email: dto.email.toLowerCase() },
+      where: { email: normalizedEmail },
       include: {
         roleAssignments: {
           include: { website: true },
@@ -130,19 +144,57 @@ export class AuthService {
       throw new UnauthorizedException('This account has been suspended');
     }
 
-    // --- Brute Force Protection ---
+    // --- Brute Force Protection with Cross-IP Account Lockout DoS Guard ---
+    let isVictimOfDifferentIp = false;
     if (user.lockoutUntil && user.lockoutUntil > new Date()) {
-      const remaining = Math.ceil((user.lockoutUntil.getTime() - Date.now()) / 60000);
-      throw new ForbiddenException(
-        `Account locked due to too many failed attempts. Try again in ${remaining} minute(s).`,
-      );
+      if (cleanIp) {
+        const lockoutOriginIp = await this.redis.get<string>(`auth:lockout_origin_ip:${user.id}`);
+        // If the lockout was caused by an external attacker IP, allow legitimate user on another IP to authenticate
+        if (lockoutOriginIp && lockoutOriginIp !== cleanIp) {
+          isVictimOfDifferentIp = true;
+        }
+      }
+
+      if (!isVictimOfDifferentIp) {
+        const remaining = Math.ceil((user.lockoutUntil.getTime() - Date.now()) / 60000);
+        throw new ForbiddenException(
+          `Account locked due to too many failed attempts. Try again in ${remaining} minute(s).`,
+        );
+      }
     }
 
     const isPasswordValid = await bcrypt.compare(dto.password, user.passwordHash);
 
     if (!isPasswordValid) {
+      // If user was locked by another IP and password is wrong, reject immediately without updating counter
+      if (isVictimOfDifferentIp) {
+        throw new UnauthorizedException('Invalid email or password');
+      }
+
       const newAttempts = user.loginAttempts + 1;
       const shouldLock = newAttempts >= MAX_LOGIN_ATTEMPTS;
+
+      // Track failed attempts per IP + Email in Redis
+      if (cleanIp) {
+        const ipFailedKey = `auth:failed:${cleanIp}:${normalizedEmail}`;
+        const rawIpCount = await this.redis.get<number>(ipFailedKey);
+        const currentFailed = (Number(rawIpCount) || 0) + 1;
+        await this.redis.set(ipFailedKey, currentFailed, 15 * 60);
+
+        const ipWideFailedKey = `auth:failed_ip:${cleanIp}`;
+        const rawWideCount = await this.redis.get<number>(ipWideFailedKey);
+        const ipWideFailed = (Number(rawWideCount) || 0) + 1;
+        await this.redis.set(ipWideFailedKey, ipWideFailed, 15 * 60);
+
+        if (currentFailed >= MAX_LOGIN_ATTEMPTS || shouldLock) {
+          await this.redis.set(`auth:lockout:${cleanIp}:${normalizedEmail}`, '1', 15 * 60);
+          await this.redis.set(`auth:lockout_origin_ip:${user.id}`, cleanIp, 15 * 60);
+        }
+
+        if (ipWideFailed >= 20) {
+          await this.redis.set(`auth:banned_ip:${cleanIp}`, '1', 15 * 60);
+        }
+      }
 
       await this.prisma.user.update({
         where: { id: user.id },
@@ -163,8 +215,18 @@ export class AuthService {
       );
     }
 
-    // --- Success: Non-blocking parallel background bookkeeping (0-delay response) ---
-    const cleanIp = (ipAddress || '').replace(/^::ffff:/, '').trim();
+    // --- Success: Clear Redis rate limiting and lockouts for this IP + email ---
+    if (cleanIp) {
+      try {
+        await Promise.all([
+          this.redis.del(`auth:failed:${cleanIp}:${normalizedEmail}`),
+          this.redis.del(`auth:lockout:${cleanIp}:${normalizedEmail}`),
+          this.redis.del(`auth:lockout_origin_ip:${user.id}`),
+        ]);
+      } catch {}
+    }
+
+    // Non-blocking parallel background bookkeeping (0-delay response)
     Promise.all([
       this.prisma.user.update({
         where: { id: user.id },
@@ -1183,6 +1245,16 @@ export class AuthService {
     await this.redis.del(`auth:sessions:${user.id}`);
     await this.redis.del(`auth:user:${user.id}`);
     await this.redis.del(`auth:profile:${user.id}`);
+    const cleanClientIp = (clientIp || '').replace(/^::ffff:/, '').trim();
+    if (cleanClientIp) {
+      try {
+        await Promise.all([
+          this.redis.del(`auth:failed:${cleanClientIp}:${user.email.toLowerCase()}`),
+          this.redis.del(`auth:lockout:${cleanClientIp}:${user.email.toLowerCase()}`),
+          this.redis.del(`auth:lockout_origin_ip:${user.id}`),
+        ]);
+      } catch {}
+    }
 
     // 9. Audit Log
     try {

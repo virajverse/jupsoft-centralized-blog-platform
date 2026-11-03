@@ -129,6 +129,37 @@ describe('AuthService', () => {
         .rejects.toThrow('locked');
     });
 
+    // Cross-IP Account Lockout DoS Guard
+    it('should allow legitimate user with correct password from different IP when attacker locked account from attacker IP', async () => {
+      const lockoutUntil = new Date(Date.now() + 10 * 60 * 1000);
+      const user = makeUser({ id: 'usr-123', email: 'admin@test.com', lockoutUntil, lastLoginIp: '122.161.45.10' });
+      mockPrisma.user.findUnique.mockResolvedValue(user);
+      mockPrisma.user.update.mockResolvedValue(user);
+      jest.spyOn(bcrypt, 'compare').mockResolvedValue(true as never);
+
+      // Attacker IP stored as origin of lockout in Redis
+      (mockRedis.get as any).mockImplementation(async (key: string) => {
+        if (key.includes('lockout_origin_ip')) return '198.51.100.55';
+        return null;
+      });
+
+      const result = await service.login({ email: 'admin@test.com', password: 'CorrectSecurePassword123!' }, '122.161.45.10');
+      expect(result).toBeDefined();
+      expect(result.accessToken).toBeDefined();
+    });
+
+    it('should reject attacker IP immediately via Redis lockout without running bcrypt', async () => {
+      (mockRedis.get as any).mockImplementation(async (key: string) => {
+        if (key.includes('auth:lockout:198.51.100.55')) return '1';
+        return null;
+      });
+
+      const bcryptSpy = jest.spyOn(bcrypt, 'compare');
+      await expect(service.login({ email: 'admin@test.com', password: 'Wrong!' }, '198.51.100.55'))
+        .rejects.toThrow('locked');
+      expect(bcryptSpy).not.toHaveBeenCalled();
+    });
+
     // PHASE 4.7: Email case normalization
     it('should normalize email to lowercase on lookup', async () => {
       mockPrisma.user.findUnique.mockResolvedValue(null);
