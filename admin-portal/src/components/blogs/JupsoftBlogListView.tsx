@@ -103,20 +103,30 @@ export const JupsoftBlogListView: React.FC<JupsoftBlogListViewProps> = ({
   const handleConfirmDelete = async () => {
     if (deleteModal.isBulk) {
       setIsDeletingBulk(true);
+      const idsToDelete = [...selectedIds];
       try {
-        const idsToDelete = [...selectedIds];
+        await deleteBlogsBulk(idsToDelete);
         setSelectedIds([]);
         setDeleteModal({ isOpen: false });
-        await deleteBlogsBulk(idsToDelete);
+        showNotification(`${idsToDelete.length} article(s) deleted successfully.`, 'success');
+      } catch (err: unknown) {
+        console.error('Bulk delete error:', err);
+        const msg = err instanceof Error ? err.message : 'Failed to delete selected articles. Check permissions.';
+        showNotification(msg, 'warning');
       } finally {
         setIsDeletingBulk(false);
       }
     } else if (deleteModal.blogId) {
-      setDeletingId(deleteModal.blogId);
+      const idToDelete = deleteModal.blogId;
+      setDeletingId(idToDelete);
       try {
-        const idToDelete = deleteModal.blogId;
-        setDeleteModal({ isOpen: false });
         await deleteBlog(idToDelete);
+        setDeleteModal({ isOpen: false });
+        showNotification('Article deleted successfully.', 'success');
+      } catch (err: unknown) {
+        console.error('Delete article error:', err);
+        const msg = err instanceof Error ? err.message : 'Failed to delete article. Check permissions.';
+        showNotification(msg, 'warning');
       } finally {
         setDeletingId(null);
       }

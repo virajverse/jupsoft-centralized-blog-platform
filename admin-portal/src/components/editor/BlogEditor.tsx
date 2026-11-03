@@ -664,9 +664,13 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ blogId }) => {
   }, [authorMode, selectedAuthorId, currentUser, effectiveAuthorName, users]);
 
   // Real-Time Author Bio Sync State for Editor Sidebar (TRD §13)
-  const [editorBio, setEditorBio] = useState(() => {
-    return currentUser?.bio || (typeof window !== 'undefined' && currentUser?.id ? localStorage.getItem(`profile_bio_${currentUser.id}`) : '') || '';
-  });
+  const [editorBio, setEditorBio] = useState(currentUser?.bio || '');
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !currentUser?.id) return;
+    const cachedBio = localStorage.getItem(`profile_bio_${currentUser.id}`);
+    if (cachedBio && !editorBio) setEditorBio(cachedBio);
+  }, [currentUser?.id]);
   const [editorBioSyncStatus, setEditorBioSyncStatus] = useState<'synced' | 'syncing' | 'error' | 'idle'>('synced');
   const lastSyncedEditorBioRef = useRef(editorBio);
   const editorBioDebounceRef = useRef<NodeJS.Timeout | null>(null);

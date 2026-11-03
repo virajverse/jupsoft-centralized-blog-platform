@@ -1150,7 +1150,10 @@ export class AuthService {
     await this.redis.del(resetKey);
     await this.redis.del(`auth:pwd_reset_user:${user.id}`);
 
-    // 8. Invalidate cached profile / session in Redis
+    // 8. Invalidate cached profile & immediately revoke all existing JWT sessions in Redis
+    const nowSec = Math.floor(Date.now() / 1000);
+    await this.redis.set(`auth:user_revoked_all_before:${user.id}`, String(nowSec), 60 * 60 * 24 * 30);
+    await this.redis.del(`auth:sessions:${user.id}`);
     await this.redis.del(`auth:user:${user.id}`);
     await this.redis.del(`auth:profile:${user.id}`);
 

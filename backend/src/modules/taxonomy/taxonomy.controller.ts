@@ -144,8 +144,10 @@ export class TaxonomyController {
   @Delete('categories/:id')
   @Roles('Super Admin', 'Website Admin')
   @ApiOperation({ summary: 'Delete a category' })
+  @ApiQuery({ name: 'force', required: false, description: 'Force deletion even if blogs are assigned' })
   async deleteCategory(
     @Param('id') id: string,
+    @Query('force') force: string,
     @CurrentUser() user: any,
     @Ip() ip: string,
   ) {
@@ -154,6 +156,24 @@ export class TaxonomyController {
       return { success: false, message: 'Category not found' };
     }
     this.assertWebsiteAccess(category.websiteId, user);
+
+    // Guard against accidental orphan creation: check how many blogs use this category
+    const affectedBlogsCount = await this.prisma.blog.count({
+      where: {
+        websiteId: category.websiteId,
+        categoryIds: { has: id },
+      },
+    });
+
+    const isForce = force === 'true' || force === '1';
+    if (affectedBlogsCount > 0 && !isForce) {
+      return {
+        success: false,
+        requiresConfirmation: true,
+        affectedBlogsCount,
+        message: `This category is currently assigned to ${affectedBlogsCount} article(s). Pass force=true or reassign articles before deleting.`,
+      };
+    }
 
     await this.prisma.category.delete({ where: { id } });
 

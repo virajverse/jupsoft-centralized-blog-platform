@@ -27,15 +27,14 @@ async function bootstrap() {
   // Enable trust proxy so Express parses X-Forwarded-For, X-Real-IP, etc. from reverse proxies (Cloudflare, Nginx, ALB)
   app.set('trust proxy', true);
 
-  // Real Client IP extraction middleware: prioritize Cloudflare CF-Connecting-IP, X-Real-IP, X-Client-Public-IP, X-Forwarded-For
-  // and strip ugly IPv4-mapped IPv6 ::ffff: prefixes
+  // Real Client IP extraction middleware: prioritize trusted reverse proxy headers (Cloudflare CF-Connecting-IP, X-Real-IP, X-Forwarded-For)
+  // and strip ugly IPv4-mapped IPv6 ::ffff: prefixes. Disallow untrusted client-supplied headers to prevent IP spoofing.
   app.use((req: any, _res: any, next: any) => {
     const cfIp = req.headers['cf-connecting-ip'];
-    const clientPublicIp = req.headers['x-client-public-ip'];
     const realIp = req.headers['x-real-ip'];
     const forwardedFor = req.headers['x-forwarded-for'];
 
-    let detected: string = (cfIp || realIp || clientPublicIp) as string;
+    let detected: string = (cfIp || realIp) as string;
     if (!detected && forwardedFor) {
       const list = Array.isArray(forwardedFor) ? forwardedFor[0] : forwardedFor;
       detected = list.split(',')[0].trim();
@@ -47,13 +46,6 @@ async function bootstrap() {
     if (typeof detected === 'string') {
       detected = detected.replace(/^::ffff:/, '').trim();
       if (detected === '::1') detected = '127.0.0.1';
-      // If direct connection is loopback/internal but client provided public IP header
-      if ((detected === '127.0.0.1' || detected === 'localhost') && clientPublicIp && typeof clientPublicIp === 'string') {
-        const cleanClientIp = clientPublicIp.replace(/^::ffff:/, '').trim();
-        if (cleanClientIp && cleanClientIp !== '127.0.0.1' && cleanClientIp !== '::1') {
-          detected = cleanClientIp;
-        }
-      }
       try {
         Object.defineProperty(req, 'ip', {
           value: detected,
@@ -228,11 +220,10 @@ async function bootstrap() {
           hostname = normalizedOrigin.replace(/^https?:\/\//, '');
         }
 
+        // Allow corporate apex and subdomains
         if (
           hostname.endsWith('.jupsoft.com') ||
-          hostname === 'jupsoft.com' ||
-          hostname.endsWith('.netlify.app') ||
-          hostname.endsWith('.vercel.app')
+          hostname === 'jupsoft.com'
         ) {
           return callback(null, true);
         }

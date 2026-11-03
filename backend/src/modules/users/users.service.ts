@@ -505,12 +505,23 @@ export class UsersService {
         );
       }
 
-      // Check tenant boundary
-      const deleterSites = deleter?.roleAssignments?.map((ra: any) => ra.websiteId) || [];
-      const userSites = user.roleAssignments.map((ra) => ra.websiteId).filter(Boolean);
-      const sharesSite = userSites.some((s) => deleterSites.includes(s) || deleterSites.includes('all'));
-      if (!sharesSite && userSites.length > 0) {
-        throw new ForbiddenException('You can only delete accounts assigned to your managed website.');
+      // Check tenant boundary strictly against deleter's administrative scope
+      const deleterAdminSites = deleter?.roleAssignments
+        ?.filter((ra: any) => ra.role === 'Website Admin' || ra.role === 'Super Admin')
+        ?.map((ra: any) => ra.websiteId) || [];
+      const deleterIsGlobal = deleter?.roles?.includes('Super Admin') ||
+        deleter?.roleAssignments?.some((ra: any) => ra.isGlobal && (ra.role === 'Super Admin' || ra.role === 'Website Admin')) ||
+        deleterAdminSites.includes('all');
+
+      if (!isDeleterSuperAdmin && !deleterIsGlobal) {
+        const userSites = user.roleAssignments.map((ra: any) => ra.websiteId).filter(Boolean);
+        if (userSites.length === 0 || user.roleAssignments.some((ra: any) => ra.isGlobal || ra.websiteId === 'all')) {
+          throw new ForbiddenException('Only Super Admin or Global Administrators can delete global staff accounts.');
+        }
+        const sharesSite = userSites.some((s: string) => deleterAdminSites.includes(s));
+        if (!sharesSite) {
+          throw new ForbiddenException('You can only delete accounts assigned to your managed website.');
+        }
       }
     }
 
@@ -743,6 +754,33 @@ export class UsersService {
       throw new ForbiddenException(
         'Super Admin permissions are permanently unlocked across all modules and cannot be restricted via API.',
       );
+    }
+
+    // Tenant boundary & role hierarchy guard for Website Admins
+    if (!isSuperAdmin) {
+      const targetRoles = user.roleAssignments.map((ra: any) => ra.role);
+      if (targetRoles.includes('Super Admin') || targetRoles.includes('Website Admin')) {
+        throw new ForbiddenException(
+          'Website Admins can only customize modular permissions for subordinate roles (e.g. Editor, Content Writer, Developer).',
+        );
+      }
+
+      const updaterAdminSites = updater?.roleAssignments
+        ?.filter((ra: any) => ra.role === 'Website Admin' || ra.role === 'Super Admin')
+        ?.map((ra: any) => ra.websiteId) || [];
+      const updaterIsGlobal = updaterAdminSites.includes('all') ||
+        updater?.roleAssignments?.some((ra: any) => ra.isGlobal && ra.role === 'Website Admin');
+
+      if (!updaterIsGlobal) {
+        const userSites = user.roleAssignments.map((ra: any) => ra.websiteId).filter(Boolean);
+        if (userSites.length === 0 || user.roleAssignments.some((ra: any) => ra.isGlobal || ra.websiteId === 'all')) {
+          throw new ForbiddenException('Only Super Admin or Global Administrators can modify modular permissions for global staff.');
+        }
+        const sharesSite = userSites.some((s: string) => updaterAdminSites.includes(s));
+        if (!sharesSite) {
+          throw new ForbiddenException('You can only customize modular permissions for staff assigned to your managed website.');
+        }
+      }
     }
 
     const updated = await this.prisma.user.update({

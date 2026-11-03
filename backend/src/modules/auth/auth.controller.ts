@@ -77,12 +77,12 @@ export class AuthController {
     res.clearCookie('jupsoft_refresh_token', { ...clearOpts, httpOnly: true });
   }
 
-  private extractClientIp(req: Request, fallbackIp?: string, bodyPublicIp?: string): string {
-    const customHeader = (req.headers['x-client-public-ip'] as string) || '';
+  private extractClientIp(req: Request, fallbackIp?: string, _bodyPublicIp?: string): string {
+    // Only trust verified proxy and network headers to prevent IP spoofing in audit trails
     const forwarded = ((req.headers['x-forwarded-for'] as string) || '').split(',')[0].trim();
     const realIp = (req.headers['x-real-ip'] as string) || '';
     const cfIp = (req.headers['cf-connecting-ip'] as string) || '';
-    const chosen = bodyPublicIp || customHeader || cfIp || realIp || forwarded || fallbackIp || req.ip || '';
+    const chosen = cfIp || realIp || forwarded || fallbackIp || req.ip || '';
     return chosen.replace(/^::ffff:/, '').trim();
   }
 

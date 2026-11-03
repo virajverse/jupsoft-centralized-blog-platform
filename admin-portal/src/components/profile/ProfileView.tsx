@@ -72,15 +72,20 @@ export const ProfileView: React.FC = () => {
 
   // Form states for Author Identity
   const [displayName, setDisplayName] = useState(currentUser?.name || '');
-  const [bio, setBio] = useState(() => {
-    return currentUser?.bio || (typeof window !== 'undefined' && currentUser?.id ? localStorage.getItem(`profile_bio_${currentUser.id}`) : '') || '';
-  });
-  const [linkedinUrl, setLinkedinUrl] = useState(() => {
-    return currentUser?.linkedinUrl || (typeof window !== 'undefined' && currentUser?.id ? localStorage.getItem(`profile_linkedin_${currentUser.id}`) : '') || '';
-  });
-  const [twitterUrl, setTwitterUrl] = useState(() => {
-    return currentUser?.twitterUrl || (typeof window !== 'undefined' && currentUser?.id ? localStorage.getItem(`profile_twitter_${currentUser.id}`) : '') || '';
-  });
+  const [bio, setBio] = useState(currentUser?.bio || '');
+  const [linkedinUrl, setLinkedinUrl] = useState(currentUser?.linkedinUrl || '');
+  const [twitterUrl, setTwitterUrl] = useState(currentUser?.twitterUrl || '');
+
+  // Hydrate local author cache on client mount without triggering SSR mismatch
+  useEffect(() => {
+    if (typeof window === 'undefined' || !currentUser?.id) return;
+    const localBio = localStorage.getItem(`profile_bio_${currentUser.id}`);
+    if (localBio && !bio) setBio(localBio);
+    const localLinkedin = localStorage.getItem(`profile_linkedin_${currentUser.id}`);
+    if (localLinkedin && !linkedinUrl) setLinkedinUrl(localLinkedin);
+    const localTwitter = localStorage.getItem(`profile_twitter_${currentUser.id}`);
+    if (localTwitter && !twitterUrl) setTwitterUrl(localTwitter);
+  }, [currentUser?.id]);
 
   // Real-Time Author Bio Sync State (TRD §13 On-Demand ISR Cache Invalidation)
   const [bioSyncStatus, setBioSyncStatus] = useState<'synced' | 'syncing' | 'error' | 'idle'>('synced');
