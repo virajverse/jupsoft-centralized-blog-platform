@@ -204,11 +204,19 @@ export class AuthService {
     // Record active session for multi-device tracking & one-click sign out
     await this.recordSession(user.id, sessionId, refreshToken, cleanIp, userAgent);
 
-    // Clean websites for response (mask apiKey if not super admin)
+    // Clean websites for response (mask apiKey if not super admin, website admin, or developer on site)
     const isSuperAdmin = roles.includes('Super Admin');
     const websites = (rawWebsites || []).map((w: any) => {
       const clone = { ...w };
-      if (!isSuperAdmin) {
+      const canView =
+        isSuperAdmin ||
+        user.roleAssignments?.some((ra: any) =>
+          (ra.isGlobal || ra.websiteId === 'all' || ra.websiteId === w.id) &&
+          (ra.role === 'Website Admin' || ra.role === 'Developer'),
+        ) ||
+        ((roles.includes('Website Admin') || roles.includes('Developer')) &&
+          (!user.roleAssignments || user.roleAssignments.length === 0));
+      if (!canView) {
         clone.apiKey = '••••••••••••••••';
       }
       return clone;
@@ -413,10 +421,19 @@ export class AuthService {
     // Record active session for multi-device tracking & one-click sign out
     await this.recordSession(user.id, sessionId, refreshToken, cleanIp, userAgent);
 
+    // Clean websites for response (mask apiKey if not super admin, website admin, or developer on site)
     const isSuperAdmin = roles.includes('Super Admin');
     const websites = (rawWebsites || []).map((w: any) => {
       const clone = { ...w };
-      if (!isSuperAdmin) {
+      const canView =
+        isSuperAdmin ||
+        user.roleAssignments?.some((ra: any) =>
+          (ra.isGlobal || ra.websiteId === 'all' || ra.websiteId === w.id) &&
+          (ra.role === 'Website Admin' || ra.role === 'Developer'),
+        ) ||
+        ((roles.includes('Website Admin') || roles.includes('Developer')) &&
+          (!user.roleAssignments || user.roleAssignments.length === 0));
+      if (!canView) {
         clone.apiKey = '••••••••••••••••';
       }
       return clone;

@@ -414,6 +414,47 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ blogId }) => {
   const [isSaving, setIsSaving] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [lastSavedTime, setLastSavedTime] = useState<string | null>(null);
+  const [recoverableDraft, setRecoverableDraft] = useState<{ savedAt: number; draft: any } | null>(null);
+  const [sessionExpiredWarning, setSessionExpiredWarning] = useState(false);
+
+  const draftStorageKey = useMemo(() => {
+    return targetBlogId
+      ? `blogary_draft_${targetBlogId}`
+      : `blogary_draft_new_${selectedWebsiteId || 'global'}`;
+  }, [targetBlogId, selectedWebsiteId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    sessionStorage.setItem('blogary_is_editing', 'true');
+
+    const handleSessionExpired = () => {
+      setSessionExpiredWarning(true);
+    };
+    window.addEventListener('blogary:session_expired', handleSessionExpired);
+
+    try {
+      const rawDraft = localStorage.getItem(draftStorageKey);
+      if (rawDraft) {
+        const parsed = JSON.parse(rawDraft);
+        if (parsed?.savedAt && Date.now() - parsed.savedAt < 7 * 24 * 60 * 60 * 1000) {
+          const hasContent = Object.values(parsed.translations || {}).some(
+            (t: any) => Boolean(t?.title?.trim()) || (Boolean(t?.content) && t?.content !== '<p></p>')
+          );
+          if (hasContent) {
+            setRecoverableDraft({ savedAt: parsed.savedAt, draft: parsed });
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('Failed reading local draft from storage:', err);
+    }
+
+    return () => {
+      sessionStorage.removeItem('blogary_is_editing');
+      window.removeEventListener('blogary:session_expired', handleSessionExpired);
+    };
+  }, [draftStorageKey]);
   const autoSaveTimerRef = useRef<NodeJS.Timeout | null>(null);
   const isInternalLangSwitchRef = useRef(false);
   const [, setSelectionTick] = useState(0);
@@ -1355,22 +1396,50 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ blogId }) => {
     setHasUnsavedChanges(true);
   };
 
-  // Real Auto-Save: Debounced 2.5 seconds after editing stops
-  // IMPORTANT: Only auto-saves if a real blog ID exists in DB.
-  // New blogs must be explicitly saved first via the Save button to get a real ID.
+  // Real-Time Local Draft Auto-Save: Debounced 1.5 seconds after editing stops
+  // Zero server overhead — persists complete draft to client localStorage for instantaneous crash recovery
   useEffect(() => {
     if (!hasUnsavedChanges || isSaving) return;
-    const effectiveTitle = activeTrans?.title?.trim() || translations.en?.title?.trim();
-    if (!effectiveTitle) return; // Don't auto-save without an article title
-
-    // Safety guard: never auto-save a new blog without a real DB ID — prevents ghost duplicates
-    const realId = existingBlog?.id || targetBlogId;
-    if (!realId) return; // New blog: user must manually click Save first to create the record
+    if (typeof window === 'undefined') return;
 
     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
 
-    // Auto-save disabled intentionally — manual Save only.
-    // autoSaveTimerRef.current = setTimeout(async () => { ... }, 2500);
+    autoSaveTimerRef.current = setTimeout(() => {
+      try {
+        const currentContent = editor ? editor.getHTML() : (translations[currentLang]?.content || '');
+        const snapshotTranslations = {
+          ...translations,
+          [currentLang]: {
+            ...translations[currentLang],
+            content: currentContent,
+          },
+        };
+
+        const draftPayload = {
+          savedAt: Date.now(),
+          blogId: targetBlogId || existingBlog?.id || null,
+          websiteId: selectedWebsiteId,
+          translations: snapshotTranslations,
+          currentLang,
+          featuredImage,
+          featuredImageAlt,
+          selectedCategories,
+          selectedTags,
+          authorMode,
+          selectedAuthorId,
+          authorName,
+          authorAvatar,
+          status,
+          scheduledAt,
+        };
+
+        localStorage.setItem(draftStorageKey, JSON.stringify(draftPayload));
+        const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        setLastSavedTime(timeStr);
+      } catch (err) {
+        console.warn('Failed writing local draft to storage:', err);
+      }
+    }, 1500);
 
     const autoSaveTimer = autoSaveTimerRef.current;
     return () => {
@@ -1379,39 +1448,84 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ blogId }) => {
   }, [
     hasUnsavedChanges,
     isSaving,
-    activeTrans?.title,
+    draftStorageKey,
     translations,
-    selectedWebsiteId,
-    activeWebsiteId,
-    existingBlog,
-    targetBlogId,
-    editor,
     currentLang,
+    editor,
+    featuredImage,
+    featuredImageAlt,
+    selectedCategories,
+    selectedTags,
     authorMode,
     selectedAuthorId,
     authorName,
-    cleanCurrentName,
     authorAvatar,
-    featuredImage,
-    featuredImageAlt,
     status,
     scheduledAt,
-    selectedCategories,
-    selectedTags,
-    saveBlog,
+    selectedWebsiteId,
+    targetBlogId,
+    existingBlog?.id,
   ]);
 
-  // Enterprise Hardening: Prevent accidental data loss on tab close, back button, or refresh
+  // Enterprise Hardening: Prevent accidental data loss on tab close, back button, or refresh with synchronous backup
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
       if (hasUnsavedChanges && !isSaving) {
+        try {
+          const currentContent = editor ? editor.getHTML() : (translations[currentLang]?.content || '');
+          const snapshotTranslations = {
+            ...translations,
+            [currentLang]: {
+              ...translations[currentLang],
+              content: currentContent,
+            },
+          };
+          const draftPayload = {
+            savedAt: Date.now(),
+            blogId: targetBlogId || existingBlog?.id || null,
+            websiteId: selectedWebsiteId,
+            translations: snapshotTranslations,
+            currentLang,
+            featuredImage,
+            featuredImageAlt,
+            selectedCategories,
+            selectedTags,
+            authorMode,
+            selectedAuthorId,
+            authorName,
+            authorAvatar,
+            status,
+            scheduledAt,
+          };
+          localStorage.setItem(draftStorageKey, JSON.stringify(draftPayload));
+        } catch {}
         e.preventDefault();
         e.returnValue = '';
       }
     };
     window.addEventListener('beforeunload', handleBeforeUnload);
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-  }, [hasUnsavedChanges, isSaving]);
+  }, [
+    hasUnsavedChanges,
+    isSaving,
+    draftStorageKey,
+    translations,
+    currentLang,
+    editor,
+    featuredImage,
+    featuredImageAlt,
+    selectedCategories,
+    selectedTags,
+    authorMode,
+    selectedAuthorId,
+    authorName,
+    authorAvatar,
+    status,
+    scheduledAt,
+    selectedWebsiteId,
+    targetBlogId,
+    existingBlog?.id,
+  ]);
 
   const [isTranslating, setIsTranslating] = useState(false);
 
@@ -1669,6 +1783,43 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ blogId }) => {
     setCustomImageAlt('');
   };
 
+  const handleRestoreDraft = () => {
+    if (!recoverableDraft?.draft) return;
+    const d = recoverableDraft.draft;
+    try {
+      if (d.translations) {
+        setTranslations(d.translations);
+        const targetContent = d.translations[currentLang]?.content || '<p></p>';
+        if (editor) {
+          editor.commands.setContent(targetContent);
+          editorSyncedContentRef.current = targetContent;
+        }
+      }
+      if (d.featuredImage !== undefined) setFeaturedImage(d.featuredImage);
+      if (d.featuredImageAlt !== undefined) setFeaturedImageAlt(d.featuredImageAlt);
+      if (d.selectedCategories !== undefined) setSelectedCategories(d.selectedCategories);
+      if (d.selectedTags !== undefined) setSelectedTags(d.selectedTags);
+      if (d.authorMode !== undefined) setAuthorMode(d.authorMode);
+      if (d.selectedAuthorId !== undefined) setSelectedAuthorId(d.selectedAuthorId);
+      if (d.authorName !== undefined) setAuthorName(d.authorName);
+      if (d.authorAvatar !== undefined) setAuthorAvatar(d.authorAvatar);
+      setHasUnsavedChanges(true);
+      setRecoverableDraft(null);
+      showNotification('Local draft restored successfully!', 'info');
+    } catch (err) {
+      console.error('Failed restoring draft:', err);
+      showNotification('Failed restoring local draft.', 'warning');
+    }
+  };
+
+  const handleDiscardDraft = () => {
+    try {
+      localStorage.removeItem(draftStorageKey);
+    } catch {}
+    setRecoverableDraft(null);
+    showNotification('Local draft discarded.', 'info');
+  };
+
   // Save handler with TRD 301 Permanent Redirect Guard
   const handleSave = async () => {
     // 1. Validation: ensure primary title is provided
@@ -1816,6 +1967,10 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ blogId }) => {
         sessionStorage.setItem(`jupsoft_editing_blog_${savedBlogResult.id}`, JSON.stringify(savedBlogResult));
       } catch {}
       setHasUnsavedChanges(false);
+      try {
+        localStorage.removeItem(draftStorageKey);
+        sessionStorage.removeItem('blogary_is_editing');
+      } catch {}
       showNotification(status === 'Published' ? 'Blog published successfully!' : 'Blog saved successfully!', 'success');
       router.push(`/blogs?site=${targetSiteId}`);
     } catch (err: unknown) {
@@ -2017,6 +2172,64 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ blogId }) => {
           </button>
         </div>
       </header>
+
+      {/* Recoverable Unsaved Draft Banner */}
+      {recoverableDraft && (
+        <div className="bg-amber-50 dark:bg-amber-950/60 border-b border-amber-200 dark:border-amber-800/80 px-4 py-2.5 flex items-center justify-between gap-3 text-xs z-20 shrink-0">
+          <div className="flex items-center gap-2 text-amber-800 dark:text-amber-200">
+            <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+            <span>
+              <strong>Unsaved local draft found</strong> from {new Date(recoverableDraft.savedAt).toLocaleString()}. Would you like to restore your work?
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleRestoreDraft}
+              className="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white font-medium shadow-2xs transition-colors cursor-pointer"
+            >
+              Restore Draft
+            </button>
+            <button
+              type="button"
+              onClick={handleDiscardDraft}
+              className="px-2.5 py-1 rounded bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/40 dark:hover:bg-amber-900/80 text-amber-900 dark:text-amber-100 transition-colors cursor-pointer"
+            >
+              Discard
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Soft Session Expiry Banner (Protects Writer Content) */}
+      {sessionExpiredWarning && (
+        <div className="bg-rose-50 dark:bg-rose-950/70 border-b border-rose-200 dark:border-rose-800 px-4 py-2.5 flex items-center justify-between gap-3 text-xs z-20 shrink-0">
+          <div className="flex items-center gap-2 text-rose-800 dark:text-rose-200">
+            <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+            <span>
+              <strong>Session expired or connection lost.</strong> Your draft has been secured safely in your local browser storage. Please authenticate in a new tab, then return here to save.
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href="/login"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-700 text-white font-medium shadow-2xs transition-colors cursor-pointer"
+            >
+              Open Login <ExternalLink className="w-3 h-3" />
+            </a>
+            <button
+              type="button"
+              onClick={() => setSessionExpiredWarning(false)}
+              className="p-1 text-rose-600 dark:text-rose-400 hover:text-rose-900 dark:hover:text-white"
+              title="Dismiss warning"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Main Studio Area — flex-col so toolbar is on top, content scrolls below */}
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden relative">

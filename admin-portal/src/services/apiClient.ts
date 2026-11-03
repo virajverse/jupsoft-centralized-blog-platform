@@ -381,14 +381,30 @@ class ApiClient {
       this.refreshQueue = [];
 
       if (!newToken) {
-        this.hardPurge();
-        // Refresh failed — force clean logout without loop
+        // Refresh failed — notify subscribers and protect in-progress drafts from hard unloads
         if (typeof window !== 'undefined') {
-          if (window.location.pathname !== '/login') {
-            window.location.href = '/login?session=expired';
+          const isEditorActive =
+            sessionStorage.getItem('blogary_is_editing') === 'true' ||
+            window.location.pathname.includes('/blogs/new') ||
+            window.location.pathname.includes('/blogs/edit');
+
+          window.dispatchEvent(
+            new CustomEvent('blogary:session_expired', {
+              detail: { pathname: window.location.pathname, isEditorActive },
+            }),
+          );
+
+          // Only purge and redirect if NOT actively in an editor studio session
+          if (!isEditorActive) {
+            this.hardPurge();
+            if (window.location.pathname !== '/login') {
+              window.location.href = '/login?session=expired';
+            }
           }
+        } else {
+          this.hardPurge();
         }
-        throw new Error('Session expired. Please log in again.');
+        throw new Error('Session expired or connection lost. In-progress drafts have been secured locally.');
       }
 
       // Retry the original request with new token

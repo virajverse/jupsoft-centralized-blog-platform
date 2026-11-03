@@ -29,16 +29,16 @@ export class WebsitesService implements OnModuleInit {
       user.roleAssignments?.some((ra: any) => ra.role === 'Super Admin');
     if (isSuperAdmin) return true;
 
-    // Website Admin can view API keys for their assigned site(s) or global
-    const isWebsiteAdmin =
+    // Website Admin and Developer can view API keys for their assigned site(s) or global
+    const isAuthorizedRole =
       user.roleAssignments?.some((ra: any) =>
         (ra.isGlobal || ra.websiteId === 'all' || (websiteId && ra.websiteId === websiteId)) &&
-        ra.role === 'Website Admin',
+        (ra.role === 'Website Admin' || ra.role === 'Developer'),
       ) ||
-      (user.roles?.includes('Website Admin') &&
+      ((user.roles?.includes('Website Admin') || user.roles?.includes('Developer')) &&
         (!websiteId || !user.roleAssignments || user.roleAssignments.length === 0));
 
-    return Boolean(isWebsiteAdmin);
+    return Boolean(isAuthorizedRole);
   }
 
   async findAll(user?: any) {
