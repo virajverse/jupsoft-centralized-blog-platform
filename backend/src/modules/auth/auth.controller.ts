@@ -145,16 +145,24 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Logout — revoke refresh token in Redis (prevents replay after logout)' })
-  @ApiResponse({ status: 200, description: 'Logged out — refresh token revoked' })
+  @ApiOperation({ summary: 'Logout — revoke refresh token, access token, and session in Redis' })
+  @ApiResponse({ status: 200, description: 'Logged out — tokens and session revoked' })
   @ApiResponse({ status: 401, description: 'Invalid or already-revoked refresh token' })
   async logout(
     @Body() dto: LogoutDto,
     @CurrentUser('id') userId: string,
+    @CurrentUser('sessionId') sessionId: string,
     @Res({ passthrough: true }) res: Response,
     @Req() req: Request,
   ) {
-    const result = await this.authService.logout(dto, userId);
+    const authHeader = req.headers?.authorization || req.headers?.Authorization;
+    let rawAccessToken: string | undefined;
+    if (authHeader && typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+      rawAccessToken = authHeader.substring(7).trim();
+    } else if ((req as any).cookies?.jupsoft_auth_token) {
+      rawAccessToken = (req as any).cookies.jupsoft_auth_token;
+    }
+    const result = await this.authService.logout(dto, userId, sessionId, rawAccessToken);
     this.clearAuthCookies(res, req);
     return result;
   }

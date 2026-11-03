@@ -38,10 +38,10 @@ export class ChangePasswordDto {
 }
 
 export class LogoutDto {
-  @ApiProperty({ description: 'Refresh token to invalidate on logout' })
+  @ApiPropertyOptional({ description: 'Optional refresh token to invalidate on logout' })
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  refreshToken: string;
+  refreshToken?: string;
 }
 
 export class GoogleLoginDto {

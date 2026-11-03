@@ -51,6 +51,7 @@ const LOCKOUT_DURATION_MS = 15 * 60 * 1000; // 15 minutes
 // Redis key prefix for revoked refresh tokens
 // Value: '1', TTL = JWT_REFRESH_EXPIRATION seconds (so old keys auto-expire)
 const REVOKED_TOKEN_PREFIX = 'auth:revoked_rt:';
+const REVOKED_ACCESS_TOKEN_PREFIX = 'auth:revoked_token:';
 const SESSIONS_PREFIX = 'auth:sessions:';
 const REVOKED_SESSION_PREFIX = 'auth:revoked_session:';
 const USER_REVOKED_ALL_PREFIX = 'auth:user_revoked_all_before:';
@@ -531,35 +532,61 @@ export class AuthService {
    * the Redis revocation set. The entry auto-expires after the refresh token TTL.
    * This prevents the token from being used for token rotation after logout.
    */
-  async logout(dto: LogoutDto, userId: string) {
-    const tokenHash = crypto.createHash('sha256').update(dto.refreshToken).digest('hex');
+  async logout(dto: LogoutDto, userId: string, sessionId?: string, rawAccessToken?: string) {
     const refreshTtlSeconds = this.parseExpirationToSeconds(this.jwtRefreshExpiration);
+    const accessTtlSeconds = this.parseExpirationToSeconds(this.jwtExpiration) || 86400;
 
-    // Verify the token belongs to this user (prevent others from revoking tokens they don't own)
-    try {
-      const payload = this.jwtService.verify(dto.refreshToken, {
-        secret: this.jwtRefreshSecret,
-      });
-      if (payload.sub !== userId) {
-        throw new UnauthorizedException('Cannot revoke a token belonging to another user');
-      }
-    } catch (err: any) {
-      // If already expired, still mark as revoked so it can't be replayed before expiry window
-      if (err?.name !== 'TokenExpiredError') {
-        throw new UnauthorizedException('Invalid refresh token provided for logout');
-      }
+    // 1. Instantly revoke Session ID in Redis (invalidates all access tokens issued for this session)
+    if (sessionId) {
+      await this.redis.set(`${REVOKED_SESSION_PREFIX}${sessionId}`, '1', refreshTtlSeconds);
     }
 
-    await this.redis.set(`${REVOKED_TOKEN_PREFIX}${tokenHash}`, '1', refreshTtlSeconds);
+    // 2. Instantly revoke raw Access Token (SHA-256 hash) in Redis (prevents replaying this Bearer token)
+    if (rawAccessToken) {
+      const atHash = crypto.createHash('sha256').update(rawAccessToken).digest('hex');
+      await this.redis.set(`${REVOKED_ACCESS_TOKEN_PREFIX}${atHash}`, '1', accessTtlSeconds);
+    }
 
-    // Remove matching session from user's active session list
+    // 3. Invalidate refresh token if provided
+    let rtHash: string | undefined;
+    if (dto?.refreshToken) {
+      rtHash = crypto.createHash('sha256').update(dto.refreshToken).digest('hex');
+
+      // Verify the token belongs to this user (prevent others from revoking tokens they don't own)
+      try {
+        const payload = this.jwtService.verify(dto.refreshToken, {
+          secret: this.jwtRefreshSecret,
+        });
+        if (payload.sub !== userId) {
+          throw new UnauthorizedException('Cannot revoke a token belonging to another user');
+        }
+      } catch (err: any) {
+        if (err instanceof UnauthorizedException) throw err;
+        // If already expired, still mark as revoked so it can't be replayed before expiry window
+        if (err?.name !== 'TokenExpiredError') {
+          throw new UnauthorizedException('Invalid refresh token provided for logout');
+        }
+      }
+
+      await this.redis.set(`${REVOKED_TOKEN_PREFIX}${rtHash}`, '1', refreshTtlSeconds);
+    }
+
+    // 4. Remove matching session from user's active session list
     try {
       const sessions = (await this.redis.get<ActiveSession[]>(`${SESSIONS_PREFIX}${userId}`)) || [];
-      const remaining = sessions.filter((s) => s.tokenHash !== tokenHash);
+      const remaining = sessions.filter((s) => {
+        if (sessionId && s.id === sessionId) return false;
+        if (rtHash && s.tokenHash === rtHash) return false;
+        return true;
+      });
       if (remaining.length !== sessions.length) {
         await this.redis.set(`${SESSIONS_PREFIX}${userId}`, remaining, refreshTtlSeconds);
       }
     } catch {}
+
+    // 5. Instantly invalidate cached user and profile in Redis
+    await this.redis.del(`auth:user:${userId}`);
+    await this.redis.del(`auth:profile:${userId}`);
 
     await this.prisma.systemAuditLog.create({
       data: {
@@ -568,11 +595,11 @@ export class AuthService {
         websiteId: 'system',
         event: 'user.logout',
         ipAddress: '',
-        details: `User ${userId} logged out and revoked refresh token.`,
+        details: `User ${userId} logged out. Session ${sessionId || 'unknown'} and access token revoked.`,
       },
-    });
+    }).catch(() => {});
 
-    return { success: true, message: 'Logged out successfully. Refresh token revoked.' };
+    return { success: true, message: 'Logged out successfully. All tokens and session revoked.' };
   }
 
   async getProfile(userId: string) {

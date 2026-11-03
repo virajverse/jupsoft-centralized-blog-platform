@@ -232,6 +232,23 @@ describe('Multi-Device Session Management & One-Click Sign Out', () => {
       expect(result.success).toBe(true);
       expect(redisMock[`auth:user_revoked_all_before:${userId}`]).toBeDefined();
     });
+
+    it('should instantly revoke sessionId, raw access token hash, and user cache on logout', async () => {
+      const userId = 'user-1';
+      const sessionId = 'session-to-revoke';
+      const rawAccessToken = 'bearer-access-token-sample';
+      const atHash = require('crypto').createHash('sha256').update(rawAccessToken).digest('hex');
+
+      redisMock[`auth:user:${userId}`] = { id: userId, email: 'test@jupsoft.com' };
+      redisMock[`auth:profile:${userId}`] = { id: userId, name: 'Test' };
+
+      const result = await authService.logout({ refreshToken: 'sample-rt' }, userId, sessionId, rawAccessToken);
+      expect(result.success).toBe(true);
+      expect(redisMock[`auth:revoked_session:${sessionId}`]).toBe('1');
+      expect(redisMock[`auth:revoked_token:${atHash}`]).toBe('1');
+      expect(redisMock[`auth:user:${userId}`]).toBeUndefined();
+      expect(redisMock[`auth:profile:${userId}`]).toBeUndefined();
+    });
   });
 
   describe('JwtStrategy Token & Session Invalidation Guard', () => {
@@ -318,6 +335,28 @@ describe('Multi-Device Session Management & One-Click Sign Out', () => {
       };
 
       await expect(jwtStrategy.validate(payload)).rejects.toThrow(UnauthorizedException);
+    });
+
+    it('should throw UnauthorizedException if raw access token has been revoked on logout', async () => {
+      const rawToken = 'my-revoked-access-token';
+      const atHash = require('crypto').createHash('sha256').update(rawToken).digest('hex');
+      redisMock[`auth:revoked_token:${atHash}`] = '1';
+
+      const mockReq = {
+        headers: {
+          authorization: `Bearer ${rawToken}`,
+        },
+      };
+
+      const payload: JwtPayload = {
+        sub: 'user-1',
+        email: 'user@jupsoft.com',
+        roles: ['Super Admin'],
+        sessionId: 'active-session-id',
+        iat: Math.floor(Date.now() / 1000),
+      };
+
+      await expect(jwtStrategy.validate(mockReq, payload)).rejects.toThrow(UnauthorizedException);
     });
   });
 });

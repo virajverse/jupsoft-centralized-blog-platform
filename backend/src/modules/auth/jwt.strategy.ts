@@ -41,20 +41,34 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     const req = hasReq ? reqOrPayload : null;
     const payload: JwtPayload = hasReq ? maybePayload! : reqOrPayload;
 
-    // Determine deterministic sessionId (extract from payload or derive from bearer token for legacy tokens)
+    // Determine deterministic sessionId and rawAccessToken
     let sessionId = payload.sessionId;
-    if (!sessionId && req) {
+    let rawAccessToken: string | null = null;
+    if (req) {
       try {
         const authHeader = req.headers?.authorization || req.headers?.Authorization;
         if (authHeader && typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
-          const rawToken = authHeader.substring(7);
-          const hash = crypto.createHash('sha256').update(rawToken).digest('hex').substring(0, 16);
-          sessionId = `legacy_${hash}`;
+          rawAccessToken = authHeader.substring(7).trim();
+          if (!sessionId) {
+            const hash = crypto.createHash('sha256').update(rawAccessToken).digest('hex').substring(0, 16);
+            sessionId = `legacy_${hash}`;
+          }
+        } else if ((req as any).cookies?.jupsoft_auth_token) {
+          rawAccessToken = (req as any).cookies.jupsoft_auth_token;
         }
       } catch {}
     }
 
-    // 1. Session Revocation Check: Instant multi-device token invalidation
+    // 1. Direct Access Token Revocation Check (Instant Bearer Token Invalidation on Logout)
+    if (rawAccessToken) {
+      const atHash = crypto.createHash('sha256').update(rawAccessToken).digest('hex');
+      const isTokenRevoked = await this.redis.get<string>(`auth:revoked_token:${atHash}`);
+      if (isTokenRevoked) {
+        throw new UnauthorizedException('This access token has been revoked. Please sign in again.');
+      }
+    }
+
+    // 2. Session Revocation Check: Instant multi-device token invalidation
     if (sessionId) {
       const isSessionRevoked = await this.redis.get<string>(`auth:revoked_session:${sessionId}`);
       if (isSessionRevoked) {

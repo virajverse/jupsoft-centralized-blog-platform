@@ -231,7 +231,7 @@ export default function LoginPage() {
 
     // 1. Explicit session expiration or forced logout: immediately purge and stop
     if (isSessionExpired) {
-      useBlogStore.getState().logout();
+      useBlogStore.setState({ isAuthenticated: false, currentUser: null, activeWebsiteId: 'all' });
       apiClient.hardPurge();
       isRedirectingRef.current = false;
       isSubmittingRef.current = false;
@@ -248,7 +248,7 @@ export default function LoginPage() {
     if (!token || token.startsWith('offline_token_')) {
       // Clean stale in-memory or persisted Zustand flags so the login form is instantly interactive
       if (isAuthenticated || currentUser) {
-        useBlogStore.getState().logout();
+        useBlogStore.setState({ isAuthenticated: false, currentUser: null, activeWebsiteId: 'all' });
         apiClient.hardPurge();
       }
       isRedirectingRef.current = false;
@@ -276,7 +276,7 @@ export default function LoginPage() {
         if (profile && profile.id) {
           performRedirect();
         } else {
-          useBlogStore.getState().logout();
+          useBlogStore.setState({ isAuthenticated: false, currentUser: null, activeWebsiteId: 'all' });
           apiClient.hardPurge();
           isRedirectingRef.current = false;
           setLoading(false);
@@ -285,7 +285,7 @@ export default function LoginPage() {
         clearTimeout(verifyTimer);
         if (cancelled) return;
         // Server rejected token (401 or revoked): Clean up and unlock login form
-        useBlogStore.getState().logout();
+        useBlogStore.setState({ isAuthenticated: false, currentUser: null, activeWebsiteId: 'all' });
         apiClient.hardPurge();
         isRedirectingRef.current = false;
         setLoading(false);

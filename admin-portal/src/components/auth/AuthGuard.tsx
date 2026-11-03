@@ -46,7 +46,7 @@ export const AuthGuard: React.FC<{ children: React.ReactNode }> = ({ children })
     if (!token || token.startsWith('offline_token_')) {
       initialDataLoadedRef.current = null;
       if (isAuthenticated || (token && token.startsWith('offline_token_'))) {
-        useBlogStore.getState().logout();
+        useBlogStore.setState({ isAuthenticated: false, currentUser: null, activeWebsiteId: 'all' });
         apiClient.hardPurge();
       }
       const loginUrl = pathname && !pathname.startsWith('/login')

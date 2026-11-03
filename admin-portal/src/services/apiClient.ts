@@ -134,6 +134,9 @@ class ApiClient {
   private refreshTokenValue: string | null = null;
   private isRefreshing = false;
   private refreshQueue: Array<(token: string | null) => void> = [];
+  private isPurging = false;
+  private lastPurgeTimestamp = 0;
+  private isRedirectingToLogin = false;
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -150,6 +153,7 @@ class ApiClient {
 
   setTokens(accessToken: string | null, refreshToken?: string | null) {
     this.token = accessToken;
+    this.isRedirectingToLogin = false;
     if (accessToken) {
       setCookie('jupsoft_auth_token', accessToken, 3650); // 10 years persistent session
       if (typeof window !== 'undefined') {
@@ -194,26 +198,41 @@ class ApiClient {
 
   /**
    * Nuclear cleanup: scrub tokens, cookies, session storage, and persisted Zustand auth states.
-   * Prevents infinite 401 redirect loops when an account or token was deleted in PostgreSQL.
+   * Uses a 3-second re-entrancy lock to prevent cascading purge loops on concurrent 401s.
    */
   hardPurge() {
-    this.clearTokens();
-    if (typeof window !== 'undefined') {
-      try {
+    const now = Date.now();
+    this.token = null;
+    this.refreshTokenValue = null;
+
+    // Fast exit if already executing or purged within last 3 seconds
+    if (this.isPurging || (now - this.lastPurgeTimestamp < 3000)) {
+      this.clearTokens();
+      return;
+    }
+
+    this.isPurging = true;
+    this.lastPurgeTimestamp = now;
+
+    try {
+      this.clearTokens();
+      if (typeof window !== 'undefined') {
         ['jupsoft_cms_platform_store_v7', 'jupsoft_cms_platform_store_v6', 'blog-storage'].forEach((key) => {
-          const rawStore = localStorage.getItem(key);
-          if (rawStore) {
-            try {
+          try {
+            const rawStore = localStorage.getItem(key);
+            if (rawStore) {
               const parsed = JSON.parse(rawStore);
               if (parsed?.state) {
                 parsed.state.isAuthenticated = false;
                 parsed.state.currentUser = null;
                 localStorage.setItem(key, JSON.stringify(parsed));
               }
-            } catch {}
-          }
+            }
+          } catch {}
         });
-      } catch {}
+      }
+    } finally {
+      this.isPurging = false;
     }
   }
 
@@ -308,6 +327,7 @@ class ApiClient {
       endpoint.includes('/admin/auth/login') ||
       endpoint.includes('/admin/auth/google') ||
       endpoint.includes('/admin/auth/refresh') ||
+      endpoint.includes('/admin/auth/logout') ||
       endpoint.includes('/admin/auth/forgot-password') ||
       endpoint.includes('/admin/auth/reset-password') ||
       endpoint.includes('/admin/auth/validate-reset-token');
@@ -397,7 +417,8 @@ class ApiClient {
           // Only purge and redirect if NOT actively in an editor studio session
           if (!isEditorActive) {
             this.hardPurge();
-            if (window.location.pathname !== '/login') {
+            if (window.location.pathname !== '/login' && !this.isRedirectingToLogin) {
+              this.isRedirectingToLogin = true;
               window.location.href = '/login?session=expired';
             }
           }
@@ -543,17 +564,16 @@ class ApiClient {
 
   async logout() {
     const refreshToken = this.getRefreshToken();
-    if (refreshToken) {
-      try {
-        await this.request('/admin/auth/logout', {
-          method: 'POST',
-          body: JSON.stringify({ refreshToken }),
-        });
-      } catch (err) {
-        console.warn('[apiClient] Backend logout revocation notice:', err);
-      }
+    try {
+      await this.request('/admin/auth/logout', {
+        method: 'POST',
+        body: JSON.stringify({ refreshToken: refreshToken || undefined }),
+      });
+    } catch (err) {
+      console.warn('[apiClient] Backend logout revocation notice:', err);
+    } finally {
+      this.hardPurge();
     }
-    this.hardPurge();
   }
 
   // ═════════════════════════════════════════════════════════════════════════
