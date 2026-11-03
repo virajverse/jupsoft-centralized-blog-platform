@@ -36,7 +36,10 @@ import {
   Upload,
   Image as ImageIcon,
   X,
-  Target
+  Target,
+  Mail,
+  ShieldAlert,
+  Info
 } from 'lucide-react';
 import { RedirectsView } from '../redirects/RedirectsView';
 import { DeveloperWorkspaceV2 } from './DeveloperWorkspaceV2';
@@ -62,6 +65,8 @@ export const SettingsView: React.FC = () => {
     currentUser,
     media,
     fetchMedia,
+    users,
+    fetchUsers,
   } = useBlogStore(
     useShallow((s) => ({
       websites: s.websites,
@@ -80,6 +85,8 @@ export const SettingsView: React.FC = () => {
       currentUser: s.currentUser,
       media: s.media,
       fetchMedia: s.fetchMedia,
+      users: s.users,
+      fetchUsers: s.fetchUsers,
     }))
   );
 
@@ -107,12 +114,13 @@ export const SettingsView: React.FC = () => {
     });
     Promise.all([
       fetchWebsites(),
-      fetchBlogs()
+      fetchBlogs(),
+      fetchUsers()
     ]).finally(() => {
       if (active) setIsLoadingSettings(false);
     });
     return () => { active = false; };
-  }, [fetchWebsites, fetchBlogs]);
+  }, [fetchWebsites, fetchBlogs, fetchUsers]);
 
   useEffect(() => {
     if (siteParam && siteParam !== activeWebsiteId && (siteParam === 'all' || websites.some((w) => w.id === siteParam))) {
@@ -214,6 +222,248 @@ export const SettingsView: React.FC = () => {
         : 'custom'
     );
   }
+
+  // Automated Email Routing & Anti-Spam Guardrail Audit Engine (Golden Rules 1-4)
+  const audienceAudit = useMemo(() => {
+    if (!activeSite) {
+      return {
+        directRecipients: [] as Array<{ email: string; name: string; role: string; reason: string }>,
+        consolidatedRecipients: [] as Array<{ email: string; name: string; role: string; reason: string }>,
+        guardedRecipients: [] as Array<{ email: string; name: string; role: string; guardType: string; guardLabel: string; reason: string }>,
+        stats: { direct: 0, consolidated: 0, guarded: 0 },
+      };
+    }
+
+    const KNOWN_BOUNCE = new Set([
+      'queennmarry@jupsoft.com',
+      'gdgoenkagurgaon@jupsoft.com',
+      'pinegrove@jupsoft.com',
+    ]);
+
+    const isClientOffice = (email: string) => {
+      const lower = email.trim().toLowerCase();
+      return (
+        lower.includes('@gdgoenkagurugram.in') ||
+        lower.includes('@gitarattan.com') ||
+        lower.startsWith('office@')
+      );
+    };
+
+    // 1. Channel 2: Super Admins -> Single Consolidated Multi-Site Digest on Monday 10:00 AM IST
+    const consolidatedRecipients: Array<{
+      email: string;
+      name: string;
+      role: string;
+      reason: string;
+    }> = [];
+    const superAdminEmails = new Set<string>();
+
+    users.forEach((u) => {
+      const emailLower = u.email.trim().toLowerCase();
+      const isSuper =
+        u.role === 'Super Admin' ||
+        u.roleAssignments?.['all'] === 'Super Admin' ||
+        Object.values(u.roleAssignments || {}).includes('Super Admin');
+
+      if (isSuper && u.status === 'active') {
+        if (!emailLower.startsWith('devops@') && !emailLower.startsWith('developer@')) {
+          if (!superAdminEmails.has(emailLower)) {
+            superAdminEmails.add(emailLower);
+            consolidatedRecipients.push({
+              email: u.email,
+              name: u.name,
+              role: 'Super Admin',
+              reason: 'Single consolidated 7-website digest table (Suppresses individual site emails)',
+            });
+          }
+        }
+      }
+    });
+
+    // 2. Channel 1: Direct Cadence Alerts for this specific active website
+    const directRecipients: Array<{
+      email: string;
+      name: string;
+      role: string;
+      reason: string;
+    }> = [];
+    const directEmails = new Set<string>();
+
+    // Add configured website owner if valid
+    if (editOwnerEmail && editOwnerEmail.trim()) {
+      const ownerLower = editOwnerEmail.trim().toLowerCase();
+      if (
+        !isClientOffice(ownerLower) &&
+        !superAdminEmails.has(ownerLower) &&
+        !ownerLower.startsWith('devops@') &&
+        !ownerLower.startsWith('developer@') &&
+        !KNOWN_BOUNCE.has(ownerLower)
+      ) {
+        directEmails.add(ownerLower);
+        directRecipients.push({
+          email: editOwnerEmail.trim(),
+          name: editOwnerName?.trim() || 'Configured Owner',
+          role: 'Website Owner',
+          reason: 'Primary site stakeholder (Receives weekly pacing alerts & monthly KPI digests)',
+        });
+      }
+    }
+
+    // Role-based recipient scope filtering
+    if (editRecipientScope !== 'owner_only') {
+      users.forEach((u) => {
+        const emailLower = u.email.trim().toLowerCase();
+        if (directEmails.has(emailLower) || superAdminEmails.has(emailLower)) return;
+
+        // Skip inactive/suspended
+        if (u.status !== 'active') return;
+        // Skip DevOps & Developer technical accounts
+        if (emailLower.startsWith('devops@') || emailLower.startsWith('developer@')) return;
+        if (u.role === 'Developer') return;
+        // Skip known bounce
+        if (KNOWN_BOUNCE.has(emailLower)) return;
+        // Skip client school office
+        if (isClientOffice(emailLower)) return;
+
+        const roleOnSite = u.roleAssignments?.[activeSite.id] || (u.roleAssignments?.['all'] !== 'Super Admin' ? u.roleAssignments?.['all'] : undefined) || u.role;
+
+        const isAllowedByScope =
+          editRecipientScope === 'owner_and_admins'
+            ? roleOnSite === 'Website Admin' || roleOnSite === 'Role Admin'
+            : ['Website Admin', 'Role Admin', 'Editor', 'Content Writer'].includes(roleOnSite || '');
+
+        if (isAllowedByScope) {
+          directEmails.add(emailLower);
+          directRecipients.push({
+            email: u.email,
+            name: u.name,
+            role: roleOnSite || 'Content Writer',
+            reason: `Active ${roleOnSite || 'Writer'} assigned to ${activeSite.name} (Direct cadence shortfall alerts)`,
+          });
+        }
+      });
+    }
+
+    // 3. Channel 3: Guarded & Excluded Accounts (Anti-Spam & Reputation Shield)
+    const guardedRecipients: Array<{
+      email: string;
+      name: string;
+      role: string;
+      guardType: 'DEVOPS' | 'DEVELOPER' | 'CLIENT_SHIELD' | 'SUSPENDED' | 'BOUNCE_PROTECT';
+      guardLabel: string;
+      reason: string;
+    }> = [];
+
+    users.forEach((u) => {
+      const emailLower = u.email.trim().toLowerCase();
+
+      // Suspended Accounts
+      if (u.status === 'suspended') {
+        guardedRecipients.push({
+          email: u.email,
+          name: u.name,
+          role: u.role || 'Member',
+          guardType: 'SUSPENDED',
+          guardLabel: 'Suspended Account',
+          reason: 'Deactivated in Member Directory. All automated email dispatches suppressed.',
+        });
+        return;
+      }
+
+      // Known Bouncing Mailboxes
+      if (KNOWN_BOUNCE.has(emailLower)) {
+        guardedRecipients.push({
+          email: u.email,
+          name: u.name,
+          role: u.role || 'Member',
+          guardType: 'BOUNCE_PROTECT',
+          guardLabel: 'Reputation Guard',
+          reason: 'Non-existent mailbox. Suppressed to protect AWS SES bounce rate below 0.25%.',
+        });
+        return;
+      }
+
+      // DevOps Accounts
+      if (emailLower.startsWith('devops@')) {
+        guardedRecipients.push({
+          email: u.email,
+          name: u.name,
+          role: 'DevOps',
+          guardType: 'DEVOPS',
+          guardLabel: 'DevOps Bypass',
+          reason: 'DevOps infrastructure mailbox. Excluded from editorial pacing emails.',
+        });
+        return;
+      }
+
+      // Developer Accounts
+      if (
+        emailLower.startsWith('developer@') ||
+        u.role === 'Developer' ||
+        u.roleAssignments?.[activeSite.id] === 'Developer' ||
+        u.roleAssignments?.['all'] === 'Developer'
+      ) {
+        guardedRecipients.push({
+          email: u.email,
+          name: u.name,
+          role: 'Developer',
+          guardType: 'DEVELOPER',
+          guardLabel: 'Developer Bypass',
+          reason: 'Technical developer account. Excluded from editorial publishing shortfall alerts.',
+        });
+        return;
+      }
+
+      // Client / School Office Accounts
+      if (isClientOffice(emailLower)) {
+        guardedRecipients.push({
+          email: u.email,
+          name: u.name,
+          role: 'Client / External Desk',
+          guardType: 'CLIENT_SHIELD',
+          guardLabel: 'Client Shield',
+          reason: 'External school mailbox. Protected from internal quota shortfall alerts (receives positive published alerts only).',
+        });
+        return;
+      }
+    });
+
+    // Check if configured owner email triggered an exclusion rule
+    if (editOwnerEmail && editOwnerEmail.trim()) {
+      const ownerLower = editOwnerEmail.trim().toLowerCase();
+      if (isClientOffice(ownerLower) && !guardedRecipients.some((g) => g.email.toLowerCase() === ownerLower)) {
+        guardedRecipients.push({
+          email: editOwnerEmail.trim(),
+          name: editOwnerName || 'Owner Email',
+          role: 'Client Office',
+          guardType: 'CLIENT_SHIELD',
+          guardLabel: 'Client Shield',
+          reason: 'Configured owner is an external school client. Protected from internal deficit alerts.',
+        });
+      }
+      if (KNOWN_BOUNCE.has(ownerLower) && !guardedRecipients.some((g) => g.email.toLowerCase() === ownerLower)) {
+        guardedRecipients.push({
+          email: editOwnerEmail.trim(),
+          name: editOwnerName || 'Owner Email',
+          role: 'Unreachable Mailbox',
+          guardType: 'BOUNCE_PROTECT',
+          guardLabel: 'Reputation Guard',
+          reason: 'Configured owner email is an unreachable address. Suppressed to prevent SES bounces.',
+        });
+      }
+    }
+
+    return {
+      directRecipients,
+      consolidatedRecipients,
+      guardedRecipients,
+      stats: {
+        direct: directRecipients.length,
+        consolidated: consolidatedRecipients.length,
+        guarded: guardedRecipients.length,
+      },
+    };
+  }, [activeSite, users, editOwnerEmail, editOwnerName, editRecipientScope]);
 
   const handleSaveProfile = async () => {
     if (!activeSite) return;
@@ -1193,6 +1443,180 @@ export const SettingsView: React.FC = () => {
                     />
                     <div className="w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer dark:bg-slate-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all dark:border-slate-600 peer-checked:bg-blue-600"></div>
                   </label>
+                </div>
+              </div>
+
+              {/* Live Automated Email Routing & Anti-Spam Guardrail Audit Panel */}
+              <div className="md:col-span-2 pt-4 border-t border-slate-200 dark:border-slate-800">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                    <span className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">
+                      Live Email Dispatch &amp; Anti-Spam Routing Preview
+                    </span>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60">
+                      4 Golden Rules Active
+                    </span>
+                  </div>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Calculated in real-time based on selected scope &amp; member roles
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  {/* Channel 1: Direct Cadence Alerts */}
+                  <div className="p-3 rounded-xl border border-blue-200/80 dark:border-blue-900/50 bg-blue-50/40 dark:bg-blue-950/20 flex flex-col justify-between">
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <div className="flex items-center gap-1.5 text-blue-700 dark:text-blue-400">
+                          <Mail className="w-3.5 h-3.5" />
+                          <span className="text-xs font-bold">1. Direct Website Alerts</span>
+                        </div>
+                        <span className="text-[10px] font-extrabold px-1.5 py-0.2 rounded bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300">
+                          {audienceAudit.stats.direct} Recipients
+                        </span>
+                      </div>
+                      <p className="text-[10.5px] text-slate-600 dark:text-slate-400 mb-2">
+                        Weekly shortfall alerts when <strong>{activeSite?.name}</strong> is behind expected monthly quota.
+                      </p>
+
+                      <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                        {audienceAudit.directRecipients.length > 0 ? (
+                          audienceAudit.directRecipients.map((r, idx) => (
+                            <div
+                              key={idx}
+                              className="p-2 rounded-lg bg-white dark:bg-slate-900/90 border border-blue-100 dark:border-blue-900/40 text-xs shadow-2xs"
+                            >
+                              <div className="flex items-center justify-between gap-1 mb-0.5">
+                                <span className="font-bold text-slate-800 dark:text-slate-200 truncate text-[11px]">
+                                  {r.name}
+                                </span>
+                                <span className="text-[9px] font-semibold px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0">
+                                  {r.role}
+                                </span>
+                              </div>
+                              <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 truncate mb-1">
+                                {r.email}
+                              </div>
+                              <div className="text-[9.5px] text-blue-600 dark:text-blue-400 font-medium">
+                                {r.reason}
+                              </div>
+                            </div>
+                          ))
+                        ) : (
+                          <div className="p-3 text-center rounded-lg bg-white/60 dark:bg-slate-900/40 border border-dashed border-blue-200 dark:border-blue-900/40 text-slate-400 text-[11px]">
+                            No direct recipients assigned for this site scope.
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Channel 2: Consolidated Multi-Site Digest */}
+                  <div className="p-3 rounded-xl border border-indigo-200/80 dark:border-indigo-900/50 bg-indigo-50/40 dark:bg-indigo-950/20 flex flex-col justify-between">
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <div className="flex items-center gap-1.5 text-indigo-700 dark:text-indigo-400">
+                          <Layers className="w-3.5 h-3.5" />
+                          <span className="text-xs font-bold">2. Consolidated Master Digest</span>
+                        </div>
+                        <span className="text-[10px] font-extrabold px-1.5 py-0.2 rounded bg-indigo-100 dark:bg-indigo-900/60 text-indigo-800 dark:text-indigo-300">
+                          {audienceAudit.stats.consolidated} Super Admins
+                        </span>
+                      </div>
+                      <p className="text-[10.5px] text-slate-600 dark:text-slate-400 mb-2">
+                        1 master digest covering all 7 websites every Monday 10:00 AM. <em>Individual site emails suppressed.</em>
+                      </p>
+
+                      <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                        {audienceAudit.consolidatedRecipients.length > 0 ? (
+                          audienceAudit.consolidatedRecipients.map((r, idx) => (
+                            <div
+                              key={idx}
+                              className="p-2 rounded-lg bg-white dark:bg-slate-900/90 border border-indigo-100 dark:border-indigo-900/40 text-xs shadow-2xs"
+                            >
+                              <div className="flex items-center justify-between gap-1 mb-0.5">
+                                <span className="font-bold text-slate-800 dark:text-slate-200 truncate text-[11px]">
+                                  {r.name}
+                                </span>
+                                <span className="text-[9px] font-semibold px-1.5 py-0.2 rounded bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 shrink-0">
+                                  {r.role}
+                                </span>
+                              </div>
+                              <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 truncate mb-1">
+                                {r.email}
+                              </div>
+                              <div className="text-[9.5px] text-indigo-600 dark:text-indigo-400 font-medium">
+                                {r.reason}
+                              </div>
+                            </div>
+                          ))
+                        ) : (
+                          <div className="p-3 text-center rounded-lg bg-white/60 dark:bg-slate-900/40 border border-dashed border-indigo-200 dark:border-indigo-900/40 text-slate-400 text-[11px]">
+                            No active Super Admins found.
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Channel 3: Guarded & Excluded Accounts */}
+                  <div className="p-3 rounded-xl border border-amber-200/80 dark:border-amber-900/50 bg-amber-50/40 dark:bg-amber-950/20 flex flex-col justify-between">
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <div className="flex items-center gap-1.5 text-amber-700 dark:text-amber-400">
+                          <ShieldAlert className="w-3.5 h-3.5" />
+                          <span className="text-xs font-bold">3. Guarded &amp; Excluded</span>
+                        </div>
+                        <span className="text-[10px] font-extrabold px-1.5 py-0.2 rounded bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-300">
+                          {audienceAudit.stats.guarded} Filtered
+                        </span>
+                      </div>
+                      <p className="text-[10.5px] text-slate-600 dark:text-slate-400 mb-2">
+                        Filtered out by zero-bounce reputation guards, client brand shield, or DevOps bypass.
+                      </p>
+
+                      <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                        {audienceAudit.guardedRecipients.length > 0 ? (
+                          audienceAudit.guardedRecipients.map((r, idx) => (
+                            <div
+                              key={idx}
+                              className="p-2 rounded-lg bg-white dark:bg-slate-900/90 border border-amber-100 dark:border-amber-900/40 text-xs shadow-2xs"
+                            >
+                              <div className="flex items-center justify-between gap-1 mb-0.5">
+                                <span className="font-bold text-slate-800 dark:text-slate-200 truncate text-[11px]">
+                                  {r.name}
+                                </span>
+                                <span
+                                  className={`text-[9px] font-bold px-1.5 py-0.2 rounded shrink-0 ${
+                                    r.guardType === 'CLIENT_SHIELD'
+                                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                                      : r.guardType === 'BOUNCE_PROTECT'
+                                      ? 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'
+                                      : r.guardType === 'SUSPENDED'
+                                      ? 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                                      : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
+                                  }`}
+                                >
+                                  {r.guardLabel}
+                                </span>
+                              </div>
+                              <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 truncate mb-1">
+                                {r.email}
+                              </div>
+                              <div className="text-[9.5px] text-slate-600 dark:text-slate-400">
+                                {r.reason}
+                              </div>
+                            </div>
+                          ))
+                        ) : (
+                          <div className="p-3 text-center rounded-lg bg-white/60 dark:bg-slate-900/40 border border-dashed border-amber-200 dark:border-amber-900/40 text-slate-400 text-[11px]">
+                            No guarded accounts detected.
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
 
