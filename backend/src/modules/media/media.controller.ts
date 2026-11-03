@@ -20,6 +20,7 @@ import { MediaService } from './media.service';
 import { PresignedUrlRequestDto, ConfirmMediaUploadDto, UpdateMediaDto } from './dto/media.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
+import { Roles } from '../../common/decorators/roles.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { AuthenticatedUser } from '../../common/interfaces/auth-user.interface';
 
@@ -127,6 +128,7 @@ export class MediaController {
   }
 
   @Delete(':id')
+  @Roles('Super Admin', 'Website Admin', 'Editor')
   @ApiOperation({ summary: 'Delete media asset (TRD §10: soft-delete with lifecycle cleanup)' })
   async delete(
     @Param('id') id: string,

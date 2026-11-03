@@ -460,17 +460,19 @@ export class MediaService {
     const asset = await this.prisma.mediaAsset.findUnique({ where: { id } });
     if (!asset) throw new NotFoundException(`Media asset "${id}" not found`);
 
-    // Security: verify caller owns this asset's tenant (BUG-006 fix)
+    // Security: verify caller role hierarchy and tenant ownership (Defect 2.4 fix)
     const isGlobalAdmin =
       user.roles.includes('Super Admin') ||
-      user.roleAssignments.some((ra) => ra.isGlobal && ra.role === 'Website Admin');
+      user.roleAssignments.some((ra) => ra.isGlobal && (ra.role === 'Super Admin' || ra.role === 'Website Admin'));
     if (!isGlobalAdmin) {
-      const userWebsiteIds = user.roleAssignments
-        .filter((ra) => ra.websiteId)
-        .map((ra) => ra.websiteId);
-      if (!userWebsiteIds.includes(asset.websiteId)) {
+      const hasAuthorizedRole = user.roleAssignments.some(
+        (ra) =>
+          (ra.websiteId === asset.websiteId || ra.websiteId === 'all') &&
+          ['Super Admin', 'Website Admin', 'Editor'].includes(ra.role),
+      );
+      if (!hasAuthorizedRole) {
         throw new ForbiddenException(
-          `Access denied: media asset "${id}" does not belong to your website.`,
+          `Access denied: only Super Admin, Website Admin, or Editor can delete media assets.`,
         );
       }
     }

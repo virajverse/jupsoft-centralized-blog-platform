@@ -191,6 +191,24 @@ describe('MediaService - Upload Security', () => {
     });
   });
 
+  it('should block Content Writer from deleting media assets', async () => {
+    const asset = { id: 'media-1', websiteId: 'site-1', fileName: 'test.webp', s3Key: 'blogs/site-1/test.webp' };
+    mockPrisma.mediaAsset.findUnique.mockResolvedValue(asset);
+
+    const writer = makeUser(['Content Writer'], 'site-1');
+    await expect(service.delete('media-1', writer as any))
+      .rejects.toThrow(ForbiddenException);
+  });
+
+  it('should block SEO Manager from deleting media assets', async () => {
+    const asset = { id: 'media-1', websiteId: 'site-1', fileName: 'test.webp', s3Key: 'blogs/site-1/test.webp' };
+    mockPrisma.mediaAsset.findUnique.mockResolvedValue(asset);
+
+    const seoManager = makeUser(['SEO Manager'], 'site-1');
+    await expect(service.delete('media-1', seoManager as any))
+      .rejects.toThrow(ForbiddenException);
+  });
+
   it('should allow Super Admin to delete any media asset', async () => {
     const asset = { id: 'media-1', websiteId: 'site-1', fileName: 'test.webp', s3Key: 'blogs/site-1/test.webp' };
     mockPrisma.mediaAsset.findUnique.mockResolvedValue(asset);
