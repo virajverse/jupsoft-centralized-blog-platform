@@ -88,14 +88,11 @@ git fetch origin main --prune || {
 CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
 if [[ "$CURRENT_BRANCH" != "main" ]]; then
   echo "   🔄 Switching branch from '$CURRENT_BRANCH' to 'main'..."
-  git checkout -B main origin/main
+  git checkout main
 fi
 
-# Fast-forward / Hard sync to origin/main
-git reset --hard origin/main
-
-# Clean untracked build artifacts, keeping .env files safe
-git clean -fd -e ".env" -e "backend/.env" -e "admin-portal/.env" -e "admin-portal/.env.local"
+# Clean pull without wiping untracked helper scripts or local configs
+git pull origin main --no-rebase
 
 NEW_REV=$(git rev-parse HEAD 2>/dev/null || echo "$OLD_REV")
 echo "   ✅ Synced cleanly: $(echo "$OLD_REV" | cut -c1-7) -> $(echo "$NEW_REV" | cut -c1-7)"
