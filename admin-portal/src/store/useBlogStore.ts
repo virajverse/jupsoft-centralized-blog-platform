@@ -177,7 +177,7 @@ export const useBlogStore = create<BlogState>()(
       prefetchOtherSites: async (currentSiteId?: string) => {
         try {
           const { websites, currentUser, activeRole, blogs } = get();
-          const hasGlobalAll = Boolean(currentUser?.roleAssignments?.['all']);
+          const hasGlobalAll = currentUser?.roleAssignments?.['all'] === 'Super Admin';
           const isSuperAdmin = isGlobalScopeRole(activeRole) || hasGlobalAll;
           const targetSites = isSuperAdmin
             ? websites
@@ -419,12 +419,23 @@ export const useBlogStore = create<BlogState>()(
               Object.values(updatedUser.roleAssignments || {}).some(
                 (r) => typeof r === 'string' && r.toLowerCase().includes('super')
               ) ||
-              updatedUser.roleAssignments?.['all'] !== undefined;
+              updatedUser.roleAssignments?.['all'] === 'Super Admin';
+
+            const isGlobalDeveloper =
+              updatedUser.role === 'Developer' ||
+              (Array.isArray(updatedUser.roles) && updatedUser.roles.includes('Developer')) ||
+              updatedUser.roleAssignments?.['all'] === 'Developer';
 
             if (!isSuper) {
               const assignedSites = Object.keys(updatedUser.roleAssignments || {}).filter((k) => k !== 'all');
               const effectiveSite = updates.activeWebsiteId || get().activeWebsiteId;
-              if (effectiveSite === 'all' || !assignedSites.includes(effectiveSite)) {
+              if (isGlobalDeveloper) {
+                const validSite = effectiveSite !== 'all' && currentWebsites.some((w) => w.id === effectiveSite)
+                  ? effectiveSite
+                  : (currentWebsites[0]?.id || '');
+                updates.activeWebsiteId = validSite;
+                updates.activeRole = 'Developer';
+              } else if (effectiveSite === 'all' || !assignedSites.includes(effectiveSite)) {
                 const nextSiteId = resolveEffectiveWebsiteId(currentWebsites, null, updatedUser);
                 updates.activeWebsiteId = nextSiteId;
                 updates.activeRole = (updatedUser.roleAssignments?.[nextSiteId] || Object.values(updatedUser.roleAssignments || {})[0] || 'Content Writer') as UserRole;
@@ -470,7 +481,7 @@ export const useBlogStore = create<BlogState>()(
               Object.values(user.roleAssignments || {}).some(
                 (r) => typeof r === 'string' && r.toLowerCase().includes('super')
               ) ||
-              user.roleAssignments?.['all'] !== undefined;
+              user.roleAssignments?.['all'] === 'Super Admin';
             const assignedWebsites = Object.keys(user.roleAssignments || {}).filter((k) => k !== 'all');
 
             // 1. Immediately use prefetched websites from backend login payload (0-delay!)
@@ -489,8 +500,17 @@ export const useBlogStore = create<BlogState>()(
             if (!siteExists) {
               websiteId = isSuper ? 'all' : (liveWebsites[0]?.id || 'all');
             }
+            const isGlobalDeveloper =
+              user.role === 'Developer' ||
+              (Array.isArray(user.roles) && user.roles.includes('Developer')) ||
+              user.roleAssignments?.['all'] === 'Developer';
+
             if (!isSuper) {
-              if (websiteId === 'all' || !assignedWebsites.includes(websiteId)) {
+              if (isGlobalDeveloper) {
+                websiteId = (websiteId !== 'all' && liveWebsites.some((w: Website) => w.id === websiteId))
+                  ? websiteId
+                  : (liveWebsites[0]?.id || '');
+              } else if (websiteId === 'all' || !assignedWebsites.includes(websiteId)) {
                 websiteId = resolveEffectiveWebsiteId(liveWebsites, null, user);
               }
             }
@@ -498,6 +518,7 @@ export const useBlogStore = create<BlogState>()(
             const localUser = get().users.find((u) => u.id === user.id || u.email === user.email);
             const assignedRole = (
               (isSuper ? 'Super Admin' : undefined) ||
+              (isGlobalDeveloper ? 'Developer' : undefined) ||
               user.roleAssignments?.[websiteId] ||
               user.roleAssignments?.['all'] ||
               Object.values(user.roleAssignments || {})[0] ||
@@ -535,7 +556,7 @@ export const useBlogStore = create<BlogState>()(
               Object.values(user.roleAssignments || {}).some(
                 (r) => typeof r === 'string' && r.toLowerCase().includes('super')
               ) ||
-              user.roleAssignments?.['all'] !== undefined;
+              user.roleAssignments?.['all'] === 'Super Admin';
             const assignedWebsites = Object.keys(user.roleAssignments || {}).filter((k) => k !== 'all');
 
             // 1. Immediately use prefetched websites from backend login payload (0-delay!)
@@ -554,8 +575,17 @@ export const useBlogStore = create<BlogState>()(
             if (!siteExists) {
               websiteId = isSuper ? 'all' : (liveWebsites[0]?.id || 'all');
             }
+            const isGlobalDeveloper =
+              user.role === 'Developer' ||
+              (Array.isArray(user.roles) && user.roles.includes('Developer')) ||
+              user.roleAssignments?.['all'] === 'Developer';
+
             if (!isSuper) {
-              if (websiteId === 'all' || !assignedWebsites.includes(websiteId)) {
+              if (isGlobalDeveloper) {
+                websiteId = (websiteId !== 'all' && liveWebsites.some((w: Website) => w.id === websiteId))
+                  ? websiteId
+                  : (liveWebsites[0]?.id || '');
+              } else if (websiteId === 'all' || !assignedWebsites.includes(websiteId)) {
                 websiteId = resolveEffectiveWebsiteId(liveWebsites, null, user);
               }
             }
@@ -563,6 +593,7 @@ export const useBlogStore = create<BlogState>()(
             const localUser = get().users.find((u) => u.id === user.id || u.email === user.email);
             const assignedRole = (
               (isSuper ? 'Super Admin' : undefined) ||
+              (isGlobalDeveloper ? 'Developer' : undefined) ||
               user.roleAssignments?.[websiteId] ||
               user.roleAssignments?.['all'] ||
               Object.values(user.roleAssignments || {})[0] ||
@@ -614,11 +645,24 @@ export const useBlogStore = create<BlogState>()(
           Object.values(user?.roleAssignments || {}).some(
             (r) => typeof r === 'string' && r.toLowerCase().includes('super')
           ) ||
-          user?.roleAssignments?.['all'] !== undefined;
+          user?.roleAssignments?.['all'] === 'Super Admin';
 
         if (isSuper) {
           const roleForSite = (user?.roleAssignments?.[id] || (id === 'all' ? 'Super Admin' : activeRole)) as UserRole;
           set({ activeWebsiteId: id, activeRole: roleForSite });
+          return;
+        }
+
+        const isGlobalDeveloper =
+          activeRole === 'Developer' ||
+          user?.role === 'Developer' ||
+          user?.roleAssignments?.['all'] === 'Developer';
+
+        if (isGlobalDeveloper) {
+          const targetSiteId = (id === 'all')
+            ? (get().websites[0]?.id || '')
+            : id;
+          set({ activeWebsiteId: targetSiteId, activeRole: 'Developer' });
           return;
         }
 
