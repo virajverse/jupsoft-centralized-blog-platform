@@ -20,6 +20,8 @@ import { SESClient, SendEmailCommand } from '@aws-sdk/client-ses';
 import * as fs from 'fs';
 import { join } from 'path';
 
+export const DEFAULT_BLOGARY_LOGO_URL = 'https://blogary.s3.ap-south-1.amazonaws.com/logos/blogary-logo.png';
+
 export interface WorkflowEmailPayload {
   toEmail: string;
   toName: string;
@@ -639,10 +641,10 @@ export class EmailService {
         <div style="border-bottom: 1px solid #e2e8f0; padding-bottom: 20px; margin-bottom: 24px;">
           <table width="100%" cellpadding="0" cellspacing="0">
             <tr>
-              <td>
-                <span style="color: #0f172a; font-size: 20px; font-weight: 800; letter-spacing: -0.5px;">Blogary <span style="font-size: 11px; padding: 2px 7px; background-color: #e0e7ff; color: #4338ca; border-radius: 4px; border: 1px solid #c7d2fe; font-weight: 600; margin-left: 4px;">CMS</span></span>
+              <td style="vertical-align: middle;">
+                <img src="${DEFAULT_BLOGARY_LOGO_URL}" alt="Blogary" style="height: 36px; max-width: 160px; object-fit: contain; display: block;" />
               </td>
-              <td align="right">
+              <td align="right" style="vertical-align: middle;">
                 <span style="color: #64748b; font-size: 12px; font-family: monospace;">Editorial Workflow</span>
               </td>
             </tr>
@@ -716,10 +718,10 @@ export class EmailService {
         <div style="border-bottom: 1px solid #e2e8f0; padding-bottom: 20px; margin-bottom: 24px;">
           <table width="100%" cellpadding="0" cellspacing="0">
             <tr>
-              <td>
-                <span style="font-size: 20px; font-weight: 800; color: #0f172a; letter-spacing: -0.5px;">Blogary <span style="font-size: 11px; padding: 2px 7px; background-color: #e0e7ff; color: #4338ca; border-radius: 4px; border: 1px solid #c7d2fe; font-weight: 600; margin-left: 6px;">CMS</span></span>
+              <td style="vertical-align: middle;">
+                <img src="${DEFAULT_BLOGARY_LOGO_URL}" alt="Blogary" style="height: 36px; max-width: 160px; object-fit: contain; display: block;" />
               </td>
-              <td align="right">
+              <td align="right" style="vertical-align: middle;">
                 <span style="font-size: 12px; color: #64748b; font-family: monospace;">Security Service</span>
               </td>
             </tr>
@@ -813,10 +815,10 @@ export class EmailService {
         <div style="border-bottom: 1px solid #e2e8f0; padding-bottom: 20px; margin-bottom: 24px;">
           <table width="100%" cellpadding="0" cellspacing="0">
             <tr>
-              <td>
-                <span style="font-size: 22px; font-weight: 800; color: #0f172a; letter-spacing: -0.5px;">Blogary <span style="font-size: 11px; padding: 2px 7px; background-color: #e0e7ff; color: #4338ca; border-radius: 4px; border: 1px solid #c7d2fe; font-weight: 600; margin-left: 6px;">CMS</span></span>
+              <td style="vertical-align: middle;">
+                <img src="${DEFAULT_BLOGARY_LOGO_URL}" alt="Blogary" style="height: 36px; max-width: 160px; object-fit: contain; display: block;" />
               </td>
-              <td align="right">
+              <td align="right" style="vertical-align: middle;">
                 <span style="font-size: 12px; color: #64748b; font-family: monospace;">Account Services</span>
               </td>
             </tr>
@@ -932,9 +934,10 @@ export class EmailService {
       } catch {}
     }
 
-    const brandingHeader = payload.websiteLogoUrl
-      ? `<img src="${this.escapeHtml(payload.websiteLogoUrl)}" alt="${this.escapeHtml(payload.websiteName)}" style="max-height: 38px; max-width: 170px; object-fit: contain; vertical-align: middle;" />`
-      : `<span style="font-size: 19px; font-weight: 800; color: #0f172a; letter-spacing: -0.4px;">${this.escapeHtml(payload.websiteName)}</span>`;
+    const logoUrl = (payload.websiteLogoUrl && payload.websiteLogoUrl.trim() !== '')
+      ? payload.websiteLogoUrl
+      : DEFAULT_BLOGARY_LOGO_URL;
+    const brandingHeader = `<img src="${this.escapeHtml(logoUrl)}" alt="${this.escapeHtml(payload.websiteName || 'Blogary')}" style="max-height: 38px; max-width: 170px; object-fit: contain; vertical-align: middle; display: block;" />`;
 
     return `<!DOCTYPE html>
 <html lang="en">
@@ -1103,9 +1106,10 @@ export class EmailService {
 
     const recommendedPace = payload.recommendedWeeklyPace || Math.max(1, Math.ceil(deficit / Math.max(1, Math.ceil(payload.daysRemaining / 7))));
 
-    const brandingHeader = payload.websiteLogoUrl
-      ? `<img src="${this.escapeHtml(payload.websiteLogoUrl)}" alt="${this.escapeHtml(payload.websiteName)}" style="max-height: 38px; max-width: 170px; object-fit: contain; vertical-align: middle;" />`
-      : `<span style="font-size: 19px; font-weight: 800; color: #0f172a; letter-spacing: -0.4px;">${this.escapeHtml(payload.websiteName)}</span>`;
+    const logoUrl = (payload.websiteLogoUrl && payload.websiteLogoUrl.trim() !== '')
+      ? payload.websiteLogoUrl
+      : DEFAULT_BLOGARY_LOGO_URL;
+    const brandingHeader = `<img src="${this.escapeHtml(logoUrl)}" alt="${this.escapeHtml(payload.websiteName || 'Blogary')}" style="max-height: 38px; max-width: 170px; object-fit: contain; vertical-align: middle; display: block;" />`;
 
     return `<!DOCTYPE html>
 <html lang="en">
@@ -1323,9 +1327,10 @@ export class EmailService {
     const percent = Math.min(100, Math.round((payload.publishedCount / payload.targetCount) * 100));
     const targetMet = payload.publishedCount >= payload.targetCount;
 
-    const brandingHeader = payload.websiteLogoUrl
-      ? `<img src="${this.escapeHtml(payload.websiteLogoUrl)}" alt="${this.escapeHtml(payload.websiteName)}" style="max-height: 38px; max-width: 170px; object-fit: contain; vertical-align: middle;" />`
-      : `<span style="font-size: 19px; font-weight: 800; color: #0f172a; letter-spacing: -0.4px;">${this.escapeHtml(payload.websiteName)}</span>`;
+    const logoUrl = (payload.websiteLogoUrl && payload.websiteLogoUrl.trim() !== '')
+      ? payload.websiteLogoUrl
+      : DEFAULT_BLOGARY_LOGO_URL;
+    const brandingHeader = `<img src="${this.escapeHtml(logoUrl)}" alt="${this.escapeHtml(payload.websiteName || 'Blogary')}" style="max-height: 38px; max-width: 170px; object-fit: contain; vertical-align: middle; display: block;" />`;
 
     return `<!DOCTYPE html>
 <html lang="en">
@@ -1587,11 +1592,16 @@ export class EmailService {
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
                 <tr>
                   <td>
+                    <div style="margin-bottom: 12px;">
+                      <span style="background-color: #ffffff; padding: 4px 10px; border-radius: 6px; display: inline-block;">
+                        <img src="${DEFAULT_BLOGARY_LOGO_URL}" alt="Blogary" style="height: 24px; width: auto; object-fit: contain; vertical-align: middle; display: block;" />
+                      </span>
+                    </div>
                     <div style="font-size: 13px; font-weight: 700; color: #38bdf8; text-transform: uppercase; letter-spacing: 1.2px; margin-bottom: 4px;">Executive Master Digest</div>
                     <div style="font-size: 20px; font-weight: 800; color: #ffffff; letter-spacing: -0.3px;">Multi-Site Publishing Performance</div>
                     <div style="font-size: 12px; color: #94a3b8; margin-top: 4px;">${this.escapeHtml(payload.cycleMonth)} &bull; ${payload.daysRemaining} Days Remaining in Current Cycle</div>
                   </td>
-                  <td align="right">
+                  <td align="right" style="vertical-align: top;">
                     <span style="display: inline-block; background-color: #1e293b; border: 1px solid #334155; color: #f8fafc; font-size: 11px; font-weight: 700; padding: 6px 12px; border-radius: 20px;">SUPER ADMIN</span>
                   </td>
                 </tr>
