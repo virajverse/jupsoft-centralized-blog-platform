@@ -2008,21 +2008,13 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ blogId }) => {
           </Link>
           <div className="h-4 w-px bg-slate-200 dark:bg-slate-800 shrink-0" />
           <div
-            className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1 hover:border-slate-300 dark:hover:border-slate-700 transition-colors cursor-pointer"
-            title="Target Publication Website"
+            className="flex items-center gap-1.5 bg-slate-100/90 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700/80 rounded-lg px-2.5 py-1 select-none"
+            title={`Target Website: ${activeSite.name} (${activeSite.domain})`}
           >
-            <Globe className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <select
-              value={selectedWebsiteId}
-              onChange={(e) => setSelectedWebsiteId(e.target.value)}
-              className="bg-transparent text-xs font-semibold text-slate-800 dark:text-slate-200 focus:outline-none cursor-pointer max-w-[120px] sm:max-w-[160px] truncate"
-            >
-              {websites.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.name}
-                </option>
-              ))}
-            </select>
+            <Globe className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+            <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[130px] sm:max-w-[170px]">
+              {activeSite.name}
+            </span>
           </div>
         </div>
 
