@@ -79,13 +79,19 @@ import {
   Columns,
   Rows,
   Plus,
-  Box as BoxIcon
+  Box as BoxIcon,
+  CornerDownRight
 } from 'lucide-react';
 import { LanguageCode, BlogStatus, Blog, BlogTranslation, BlogSEO, MediaItem } from '../../types';
 import { createEmptySEO } from '../../data/initialData';
 import { canPublish, canApprove } from '../../utils/permissions';
 import { apiClient } from '../../services/apiClient';
 import { resolveMediaUrl, extractS3Key } from '../../utils/mediaUtils';
+import {
+  buildOrderedCategoryNodes,
+  hasCategoryHierarchy,
+  toggleCategorySelection,
+} from '../../utils/categoryTree';
 import { BlogEditorSkeleton } from './BlogEditorSkeleton';
 
 interface BlogTranslationPayload {
@@ -349,7 +355,18 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ blogId }) => {
     },
     [websites, selectedWebsiteId]
   );
-  const siteCategories = categories[selectedWebsiteId] || [];
+  const siteCategories = useMemo(
+    () => categories[selectedWebsiteId] || [],
+    [categories, selectedWebsiteId]
+  );
+  const showCategoryHierarchy = useMemo(
+    () => hasCategoryHierarchy(siteCategories),
+    [siteCategories]
+  );
+  const orderedCategories = useMemo(
+    () => buildOrderedCategoryNodes(siteCategories),
+    [siteCategories]
+  );
   const siteTags = tags[selectedWebsiteId] || [];
 
   const [mediaSiteScope, setMediaSiteScope] = useState<'site' | 'all'>('site');
@@ -2903,7 +2920,11 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ blogId }) => {
                             <span>{cat.name}</span>
                             <button
                               type="button"
-                              onClick={() => setSelectedCategories(selectedCategories.filter((id) => id !== cat.id))}
+                              onClick={() =>
+                                setSelectedCategories((prev) =>
+                                  toggleCategorySelection(prev, cat, false, siteCategories)
+                                )
+                              }
                               className="text-blue-400 hover:text-rose-500 cursor-pointer ml-0.5"
                               title="Remove category"
                             >
@@ -3717,25 +3738,31 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ blogId }) => {
                   <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
                     Categories ({activeSite.name})
                   </label>
-                  <div className="space-y-1 max-h-36 overflow-y-auto pr-1">
-                    {siteCategories.map((cat) => (
+                  <div className="space-y-1 max-h-44 overflow-y-auto pr-1">
+                    {orderedCategories.map(({ category: cat, isChild }) => (
                       <label
                         key={cat.id}
-                        className="flex items-center space-x-2 text-xs text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer py-0.5"
+                        className={`flex items-center space-x-2 text-xs text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer py-0.5 ${
+                          showCategoryHierarchy && isChild ? 'pl-5' : ''
+                        }`}
                       >
+                        {showCategoryHierarchy && isChild && (
+                          <CornerDownRight className="w-3 h-3 text-slate-400 dark:text-slate-500 shrink-0" />
+                        )}
                         <input
                           type="checkbox"
                           checked={selectedCategories.includes(cat.id)}
                           onChange={(e) => {
-                            if (e.target.checked) {
-                              setSelectedCategories([...selectedCategories, cat.id]);
-                            } else {
-                              setSelectedCategories(selectedCategories.filter((id) => id !== cat.id));
-                            }
+                            const checked = e.target.checked;
+                            setSelectedCategories((prev) =>
+                              toggleCategorySelection(prev, cat, checked, siteCategories)
+                            );
                           }}
                           className="rounded border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white focus:ring-0 cursor-pointer"
                         />
-                        <span>{cat.name}</span>
+                        <span className={showCategoryHierarchy && isChild ? 'text-slate-600 dark:text-slate-400' : ''}>
+                          {cat.name}
+                        </span>
                       </label>
                     ))}
                   </div>

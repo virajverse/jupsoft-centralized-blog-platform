@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useBlogStore } from '../../store/useBlogStore';
 import { useShallow } from 'zustand/react/shallow';
@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { Category, Tag } from '../../types';
 import { DeleteConfirmModal } from '../common/DeleteConfirmModal';
+import { buildOrderedCategoryNodes } from '../../utils/categoryTree';
 
 export const TaxonomyView: React.FC = () => {
   const searchParams = useSearchParams();
@@ -33,6 +34,7 @@ export const TaxonomyView: React.FC = () => {
     addTag,
     deleteTag,
     setActiveWebsite,
+    showNotification,
   } = useBlogStore(
     useShallow((s) => ({
       blogs: s.blogs,
@@ -48,6 +50,7 @@ export const TaxonomyView: React.FC = () => {
       addTag: s.addTag,
       deleteTag: s.deleteTag,
       setActiveWebsite: s.setActiveWebsite,
+      showNotification: s.showNotification,
     }))
   );
 
@@ -100,8 +103,27 @@ export const TaxonomyView: React.FC = () => {
   };
 
   const activeSite = websites.find((w) => w.id === targetSiteId) || websites[0];
-  const siteCategories = categories[targetSiteId] || [];
-  const siteTags = tags[targetSiteId] || [];
+  const siteCategories = useMemo(() => categories[targetSiteId] || [], [categories, targetSiteId]);
+  const siteTags = useMemo(() => tags[targetSiteId] || [], [tags, targetSiteId]);
+
+  const orderedCategories = useMemo(
+    () => buildOrderedCategoryNodes(siteCategories),
+    [siteCategories]
+  );
+
+  const { categoryPostCounts, tagPostCounts } = useMemo(() => {
+    const catCounts = new Map<string, number>();
+    const tagCounts = new Map<string, number>();
+    for (const blog of blogs) {
+      for (const catId of blog.categoryIds || []) {
+        catCounts.set(catId, (catCounts.get(catId) ?? 0) + 1);
+      }
+      for (const tagId of blog.tagIds || []) {
+        tagCounts.set(tagId, (tagCounts.get(tagId) ?? 0) + 1);
+      }
+    }
+    return { categoryPostCounts: catCounts, tagPostCounts: tagCounts };
+  }, [blogs]);
 
   const [newCatName, setNewCatName] = useState('');
   const [newCatSlug, setNewCatSlug] = useState('');
@@ -146,8 +168,15 @@ export const TaxonomyView: React.FC = () => {
     }
   };
 
-  const handleDeleteCategory = (catId: string, catName: string) => {
+  const handleDeleteCategory = (catId: string, catName: string, childCount = 0) => {
     if (deletingCatId) return;
+    if (childCount > 0) {
+      showNotification(
+        `Cannot delete "${catName}" while it has ${childCount} subcategor${childCount === 1 ? 'y' : 'ies'}. Delete child categories first.`,
+        'warning'
+      );
+      return;
+    }
     setDeleteModal({
       isOpen: true,
       type: 'category',
@@ -354,9 +383,11 @@ export const TaxonomyView: React.FC = () => {
               ) : siteCategories.length === 0 ? (
                 <div className="py-8 text-center text-xs text-slate-400">No categories added yet.</div>
               ) : (
-                siteCategories.map((cat) => {
-                  const parent = cat.parentId ? siteCategories.find((p) => p.id === cat.parentId) : null;
-                  const isChild = Boolean(cat.parentId);
+                orderedCategories.map(({ category: cat, parent, isChild, childCount }) => {
+                  const catCount = Math.max(
+                    typeof cat.count === 'number' ? cat.count : 0,
+                    categoryPostCounts.get(cat.id) ?? 0
+                  );
                   return (
                     <div
                       key={cat.id}
@@ -387,14 +418,22 @@ export const TaxonomyView: React.FC = () => {
                       </div>
                       <div className="flex items-center gap-2">
                         <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 shrink-0">
-                          {blogs.filter((b) => b.categoryIds?.includes(cat.id)).length} posts
+                          {catCount} posts
                         </span>
                         <button
                           type="button"
                           disabled={deletingCatId === cat.id}
-                          onClick={() => handleDeleteCategory(cat.id, cat.name)}
-                          className="p-1 rounded-md text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer disabled:opacity-50"
-                          title={`Delete category "${cat.name}"`}
+                          onClick={() => handleDeleteCategory(cat.id, cat.name, childCount)}
+                          className={`p-1 rounded-md transition-colors cursor-pointer disabled:opacity-50 ${
+                            childCount > 0
+                              ? 'text-slate-300 dark:text-slate-600 hover:bg-amber-50 dark:hover:bg-amber-950/30 hover:text-amber-600'
+                              : 'text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40'
+                          }`}
+                          title={
+                            childCount > 0
+                              ? `Remove ${childCount} subcategor${childCount === 1 ? 'y' : 'ies'} before deleting "${cat.name}"`
+                              : `Delete category "${cat.name}"`
+                          }
                         >
                           <Trash2 className={`w-3.5 h-3.5 ${deletingCatId === cat.id ? 'animate-spin text-rose-500' : ''}`} />
                         </button>
@@ -449,7 +488,10 @@ export const TaxonomyView: React.FC = () => {
                 <div className="py-8 text-center text-xs text-slate-400 w-full">No tags created yet.</div>
               ) : (
                 siteTags.map((tag) => {
-                  const tagCount = blogs.filter((b) => b.tagIds?.includes(tag.id)).length;
+                  const tagCount = Math.max(
+                    typeof tag.count === 'number' ? tag.count : 0,
+                    tagPostCounts.get(tag.id) ?? 0
+                  );
                   return (
                     <span
                       key={tag.id}
