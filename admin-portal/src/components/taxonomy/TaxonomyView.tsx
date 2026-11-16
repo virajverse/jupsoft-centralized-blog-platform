@@ -10,11 +10,13 @@ import {
   Hash, 
   CornerDownRight,
   Trash2,
-  RefreshCw
+  RefreshCw,
+  ChevronRight,
+  ChevronDown
 } from 'lucide-react';
 import { Category, Tag } from '../../types';
 import { DeleteConfirmModal } from '../common/DeleteConfirmModal';
-import { buildOrderedCategoryNodes } from '../../utils/categoryTree';
+import { buildOrderedCategoryNodes, hasCategoryHierarchy } from '../../utils/categoryTree';
 
 export const TaxonomyView: React.FC = () => {
   const searchParams = useSearchParams();
@@ -111,6 +113,34 @@ export const TaxonomyView: React.FC = () => {
     [siteCategories]
   );
 
+  const showHierarchy = useMemo(
+    () => hasCategoryHierarchy(siteCategories),
+    [siteCategories]
+  );
+
+  const [expandedParents, setExpandedParents] = useState<Record<string, boolean>>({});
+
+  const toggleParentExpand = (parentId: string) => {
+    setExpandedParents((prev) => ({ ...prev, [parentId]: !prev[parentId] }));
+  };
+
+  const parentIdsWithChildren = useMemo(
+    () => orderedCategories.filter((n) => !n.isChild && n.childCount > 0).map((n) => n.category.id),
+    [orderedCategories]
+  );
+
+  const allParentsExpanded =
+    parentIdsWithChildren.length > 0 && parentIdsWithChildren.every((id) => Boolean(expandedParents[id]));
+
+  const handleToggleAllParents = () => {
+    const nextValue = !allParentsExpanded;
+    const next: Record<string, boolean> = {};
+    for (const id of parentIdsWithChildren) {
+      next[id] = nextValue;
+    }
+    setExpandedParents(next);
+  };
+
   const { categoryPostCounts, tagPostCounts } = useMemo(() => {
     const catCounts = new Map<string, number>();
     const tagCounts = new Map<string, number>();
@@ -152,6 +182,7 @@ export const TaxonomyView: React.FC = () => {
     setIsSubmittingCat(true);
     const slug = newCatSlug.trim() || newCatName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
     try {
+      const parentToExpand = newCatParentId;
       await addCategory({
         websiteId: targetSiteId,
         name: newCatName.trim(),
@@ -159,6 +190,9 @@ export const TaxonomyView: React.FC = () => {
         parentId: newCatParentId || null,
         description: newCatDesc.trim() || undefined,
       });
+      if (parentToExpand) {
+        setExpandedParents((prev) => ({ ...prev, [parentToExpand]: true }));
+      }
       setNewCatName('');
       setNewCatSlug('');
       setNewCatParentId('');
@@ -303,11 +337,20 @@ export const TaxonomyView: React.FC = () => {
         {/* Categories Manager */}
         {(activeTab === 'all' || activeTab === 'categories') && (
           <div className="bg-white dark:bg-[#0f172a] border border-slate-200 dark:border-slate-800/80 rounded-2xl p-6 space-y-4 shadow-xs">
-            <div className="pb-3 border-b border-slate-200 dark:border-slate-800">
+            <div className="pb-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
                 <FolderTree className="w-4 h-4 text-slate-500" />
                 Categories ({siteCategories.length})
               </h3>
+              {showHierarchy && parentIdsWithChildren.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleToggleAllParents}
+                  className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                >
+                  {allParentsExpanded ? 'Collapse All' : 'Expand All'}
+                </button>
+              )}
             </div>
 
             {/* Add Category Form (TRD Section 9: parent_id, description) */}
@@ -384,6 +427,11 @@ export const TaxonomyView: React.FC = () => {
                 <div className="py-8 text-center text-xs text-slate-400">No categories added yet.</div>
               ) : (
                 orderedCategories.map(({ category: cat, parent, isChild, childCount }) => {
+                  if (isChild && parent && !expandedParents[parent.id]) {
+                    return null;
+                  }
+                  const isExpanded = Boolean(expandedParents[cat.id]);
+                  const hasChildren = !isChild && childCount > 0;
                   const catCount = Math.max(
                     typeof cat.count === 'number' ? cat.count : 0,
                     categoryPostCounts.get(cat.id) ?? 0
@@ -391,19 +439,44 @@ export const TaxonomyView: React.FC = () => {
                   return (
                     <div
                       key={cat.id}
+                      onClick={hasChildren ? () => toggleParentExpand(cat.id) : undefined}
                       className={`flex items-center justify-between p-3 rounded-xl border text-xs transition-colors ${
                         isChild
                           ? 'ml-6 bg-slate-50/40 dark:bg-slate-900/30 border-slate-200/80 dark:border-slate-800/60'
+                          : hasChildren
+                          ? 'bg-slate-50/75 dark:bg-slate-900/60 border-slate-200 dark:border-slate-800 hover:border-indigo-300 dark:hover:border-indigo-700 cursor-pointer'
                           : 'bg-slate-50/75 dark:bg-slate-900/60 border-slate-200 dark:border-slate-800'
                       }`}
                     >
                       <div className="flex items-start gap-2">
+                        {hasChildren && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleParentExpand(cat.id);
+                            }}
+                            className="p-0.5 mt-0.5 rounded hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 shrink-0 cursor-pointer"
+                            aria-label={isExpanded ? `Collapse ${cat.name} subcategories` : `Expand ${cat.name} subcategories`}
+                          >
+                            {isExpanded ? (
+                              <ChevronDown className="w-3.5 h-3.5 text-indigo-500" />
+                            ) : (
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        )}
                         {isChild && (
                           <CornerDownRight className="w-3.5 h-3.5 text-indigo-500 mt-0.5 shrink-0" />
                         )}
                         <div>
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
                             <span className="font-semibold text-slate-900 dark:text-white">{cat.name}</span>
+                            {hasChildren && (
+                              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                                {childCount} sub
+                              </span>
+                            )}
                             {parent && (
                               <span className="text-[10px] px-1.5 py-0.2 rounded bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
                                 Sub of {parent.name}
@@ -416,7 +489,7 @@ export const TaxonomyView: React.FC = () => {
                           <div className="text-[10px] text-slate-400 font-mono mt-0.5">{cat.slug}</div>
                         </div>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
                         <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 shrink-0">
                           {catCount} posts
                         </span>

@@ -367,6 +367,7 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ blogId }) => {
     () => buildOrderedCategoryNodes(siteCategories),
     [siteCategories]
   );
+  const [expandedCategoryParents, setExpandedCategoryParents] = useState<Record<string, boolean>>({});
   const siteTags = tags[selectedWebsiteId] || [];
 
   const [mediaSiteScope, setMediaSiteScope] = useState<'site' | 'all'>('site');
@@ -3738,33 +3739,85 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ blogId }) => {
                   <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
                     Categories ({activeSite.name})
                   </label>
-                  <div className="space-y-1 max-h-44 overflow-y-auto pr-1">
-                    {orderedCategories.map(({ category: cat, isChild }) => (
-                      <label
-                        key={cat.id}
-                        className={`flex items-center space-x-2 text-xs text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer py-0.5 ${
-                          showCategoryHierarchy && isChild ? 'pl-5' : ''
-                        }`}
-                      >
-                        {showCategoryHierarchy && isChild && (
-                          <CornerDownRight className="w-3 h-3 text-slate-400 dark:text-slate-500 shrink-0" />
-                        )}
-                        <input
-                          type="checkbox"
-                          checked={selectedCategories.includes(cat.id)}
-                          onChange={(e) => {
-                            const checked = e.target.checked;
-                            setSelectedCategories((prev) =>
-                              toggleCategorySelection(prev, cat, checked, siteCategories)
-                            );
-                          }}
-                          className="rounded border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white focus:ring-0 cursor-pointer"
-                        />
-                        <span className={showCategoryHierarchy && isChild ? 'text-slate-600 dark:text-slate-400' : ''}>
-                          {cat.name}
-                        </span>
-                      </label>
-                    ))}
+                  <div className="space-y-1 max-h-52 overflow-y-auto pr-1">
+                    {orderedCategories.map(({ category: cat, parent, isChild, childCount }) => {
+                      const hasSelectedChild =
+                        !isChild &&
+                        childCount > 0 &&
+                        siteCategories.some(
+                          (c) => c.parentId === cat.id && selectedCategories.includes(c.id)
+                        );
+                      const isExpanded = (pid: string, defaultOpen: boolean) =>
+                        expandedCategoryParents[pid] ?? defaultOpen;
+
+                      if (showCategoryHierarchy && isChild && parent) {
+                        const parentHasSelectedChild = siteCategories.some(
+                          (c) => c.parentId === parent.id && selectedCategories.includes(c.id)
+                        );
+                        if (!isExpanded(parent.id, parentHasSelectedChild)) {
+                          return null;
+                        }
+                      }
+
+                      const hasChildren = showCategoryHierarchy && !isChild && childCount > 0;
+                      const expandedNow = hasChildren ? isExpanded(cat.id, hasSelectedChild) : false;
+
+                      return (
+                        <div
+                          key={cat.id}
+                          className={`flex items-center justify-between gap-1 py-0.5 ${
+                            showCategoryHierarchy && isChild ? 'pl-5' : ''
+                          }`}
+                        >
+                          <label className="flex items-center space-x-2 text-xs text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer flex-1 min-w-0">
+                            {showCategoryHierarchy && isChild && (
+                              <CornerDownRight className="w-3 h-3 text-slate-400 dark:text-slate-500 shrink-0" />
+                            )}
+                            <input
+                              type="checkbox"
+                              checked={selectedCategories.includes(cat.id)}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                setSelectedCategories((prev) =>
+                                  toggleCategorySelection(prev, cat, checked, siteCategories)
+                                );
+                                if (hasChildren && checked) {
+                                  setExpandedCategoryParents((prev) => ({ ...prev, [cat.id]: true }));
+                                }
+                              }}
+                              className="rounded border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white focus:ring-0 cursor-pointer"
+                            />
+                            <span
+                              className={`truncate ${
+                                showCategoryHierarchy && isChild ? 'text-slate-600 dark:text-slate-400' : ''
+                              }`}
+                            >
+                              {cat.name}
+                            </span>
+                          </label>
+                          {hasChildren && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedCategoryParents((prev) => ({
+                                  ...prev,
+                                  [cat.id]: !expandedNow,
+                                }))
+                              }
+                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium text-slate-500 hover:text-indigo-600 dark:text-slate-400 dark:hover:text-indigo-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                              title={expandedNow ? `Collapse ${cat.name}` : `Show ${childCount} subcategories`}
+                            >
+                              <span>{childCount}</span>
+                              {expandedNow ? (
+                                <ChevronDown className="w-3 h-3" />
+                              ) : (
+                                <ChevronRight className="w-3 h-3" />
+                              )}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
 
