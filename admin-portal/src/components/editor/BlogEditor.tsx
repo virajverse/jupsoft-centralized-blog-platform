@@ -92,6 +92,10 @@ import {
   hasCategoryHierarchy,
   toggleCategorySelection,
 } from '../../utils/categoryTree';
+import {
+  sanitizeCustomSchemaInput,
+  validateCustomSchema,
+} from '../../utils/schemaUtils';
 import { BlogEditorSkeleton } from './BlogEditorSkeleton';
 
 interface BlogTranslationPayload {
@@ -1623,10 +1627,15 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ blogId }) => {
     return { words, chars, readTime };
   }, [activeTrans.content]);
 
+  const customSchemaValidation = useMemo(
+    () => validateCustomSchema(activeTrans.seo.customSchema),
+    [activeTrans.seo.customSchema]
+  );
+
   // JSON-LD Schema Generator (TRD Section 11 & 12)
   const jsonLdSchema = useMemo(() => {
-    if (activeTrans.seo.customSchema && activeTrans.seo.customSchema.trim()) {
-      return activeTrans.seo.customSchema.trim();
+    if (!customSchemaValidation.isEmpty && customSchemaValidation.isValid && customSchemaValidation.formatted) {
+      return customSchemaValidation.formatted;
     }
     return JSON.stringify(
       {
@@ -1659,7 +1668,7 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ blogId }) => {
       null,
       2
     );
-  }, [activeTrans, featuredImage, existingBlog, activeSite, effectiveAuthorName]);
+  }, [activeTrans, customSchemaValidation, featuredImage, existingBlog, activeSite, effectiveAuthorName]);
 
   const copySchemaJson = () => {
     navigator.clipboard.writeText(jsonLdSchema);
@@ -1871,12 +1880,21 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ blogId }) => {
       };
     }
 
-    // Normalize empty paragraphs across all authored translations
+    // Normalize empty paragraphs and strip any <script> wrappers from customSchema across all authored translations
     for (const l of (['en', 'hi', 'fr', 'ar'] as LanguageCode[])) {
-      if (cleanedTranslations[l]?.content) {
+      if (cleanedTranslations[l]) {
+        const sanitizedSchema = cleanedTranslations[l].seo?.customSchema
+          ? sanitizeCustomSchemaInput(cleanedTranslations[l].seo.customSchema).cleaned
+          : cleanedTranslations[l].seo?.customSchema;
         cleanedTranslations[l] = {
           ...cleanedTranslations[l],
-          content: preserveEmptyParagraphs(cleanedTranslations[l].content),
+          ...(cleanedTranslations[l].content
+            ? { content: preserveEmptyParagraphs(cleanedTranslations[l].content) }
+            : {}),
+          seo: {
+            ...cleanedTranslations[l].seo,
+            customSchema: sanitizedSchema || '',
+          },
         };
       }
     }
@@ -3265,16 +3283,52 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ blogId }) => {
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                    Custom Schema JSON-LD (Optional Override)
-                  </label>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                      Custom Schema JSON-LD (Optional Override)
+                    </label>
+                    {!customSchemaValidation.isEmpty && customSchemaValidation.isValid && customSchemaValidation.formatted && (
+                      <button
+                        type="button"
+                        onClick={() => updateActiveSeoField('customSchema', customSchemaValidation.formatted || '')}
+                        className="text-[10px] font-medium text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                      >
+                        Format JSON
+                      </button>
+                    )}
+                  </div>
                   <textarea
                     rows={3}
                     value={activeTrans.seo.customSchema || ''}
-                    onChange={(e) => updateActiveSeoField('customSchema', e.target.value)}
+                    onChange={(e) => {
+                      const { cleaned, strippedScriptTags } = sanitizeCustomSchemaInput(e.target.value);
+                      updateActiveSeoField('customSchema', cleaned);
+                      if (strippedScriptTags) {
+                        showNotification('Removed <script> wrapper tags — pure JSON-LD kept.', 'info');
+                      }
+                    }}
                     placeholder='{"@context":"https://schema.org","@type":"FAQPage",...}'
-                    className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-2 text-[11px] text-slate-900 dark:text-slate-100 font-mono focus:outline-none focus:border-slate-400 resize-y"
+                    className={`w-full bg-slate-50 dark:bg-slate-900 border rounded-lg p-2 text-[11px] text-slate-900 dark:text-slate-100 font-mono focus:outline-none resize-y ${
+                      !customSchemaValidation.isEmpty && !customSchemaValidation.isValid
+                        ? 'border-rose-400 dark:border-rose-700 focus:border-rose-500'
+                        : 'border-slate-200 dark:border-slate-800 focus:border-slate-400'
+                    }`}
                   />
+                  {customSchemaValidation.isEmpty ? (
+                    <p className="text-[10px] text-slate-400 dark:text-slate-500">
+                      Paste raw JSON only (no &lt;script&gt; tags). Leave blank to auto-generate schema.
+                    </p>
+                  ) : customSchemaValidation.isValid ? (
+                    <p className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium flex items-center gap-1">
+                      <CheckCircle2 className="w-3 h-3 shrink-0" />
+                      <span>Valid JSON-LD — ready for search engines.</span>
+                    </p>
+                  ) : (
+                    <p className="text-[10px] text-rose-600 dark:text-rose-400 font-medium flex items-start gap-1">
+                      <AlertCircle className="w-3 h-3 shrink-0 mt-0.5" />
+                      <span>Invalid JSON ({customSchemaValidation.error}). Auto-schema will be served until fixed.</span>
+                    </p>
+                  )}
                 </div>
 
                 {/* JSON-LD Schema Collapsible Accordion (TRD Sec 11 & 12) */}

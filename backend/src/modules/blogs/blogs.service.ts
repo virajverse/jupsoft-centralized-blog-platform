@@ -5,6 +5,7 @@ import { CreateBlogDto, UpdateBlogDto, TransitionBlogStatusDto } from './dto/cre
 import { AuthenticatedUser } from '../../common/interfaces/auth-user.interface';
 import { RedisProvider } from '../../common/providers/redis.provider';
 import { sanitizeContent } from '../../common/pipes/html-sanitize.pipe'; // TRD §15: XSS protection
+import { sanitizeCustomSchema } from '../../common/utils/schema-sanitizer';
 import { EmailService } from '../email/email.service'; // AWS SES workflow notifications
 import { SupabaseSyncService } from '../supabase-sync/supabase-sync.service';
 
@@ -461,7 +462,7 @@ export class BlogsService {
               focusKeyword: t.focusKeyword || '',
               robots: t.robots || 'index, follow',
               schemaType: t.schemaType || 'BlogPosting',
-              customSchema: t.customSchema || '',
+              customSchema: sanitizeCustomSchema(t.customSchema),
               ogTitle: t.ogTitle || t.title,
               ogDescription: t.ogDescription || t.excerpt || '',
               ogImage: t.ogImage || dto.featuredImage || '',
@@ -834,7 +835,7 @@ export class BlogsService {
               focusKeyword: t.focusKeyword,
               robots: t.robots,
               schemaType: t.schemaType !== undefined ? t.schemaType : undefined,
-              customSchema: t.customSchema !== undefined ? t.customSchema : undefined,
+              customSchema: t.customSchema !== undefined ? sanitizeCustomSchema(t.customSchema) : undefined,
               ogTitle: t.ogTitle,
               ogDescription: t.ogDescription,
               ogImage: t.ogImage,
@@ -856,7 +857,7 @@ export class BlogsService {
               focusKeyword: t.focusKeyword || '',
               robots: t.robots || 'index, follow',
               schemaType: t.schemaType || 'BlogPosting',
-              customSchema: t.customSchema || '',
+              customSchema: sanitizeCustomSchema(t.customSchema),
               ogTitle: t.ogTitle || t.title,
               ogDescription: t.ogDescription || '',
               ogImage: t.ogImage || '',

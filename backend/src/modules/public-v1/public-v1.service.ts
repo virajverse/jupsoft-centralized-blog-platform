@@ -16,6 +16,7 @@ import { Injectable, NotFoundException, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisProvider } from '../../common/providers/redis.provider';
+import { sanitizeCustomSchema, parseCustomSchemaObject } from '../../common/utils/schema-sanitizer';
 
 @Injectable()
 export class PublicV1Service {
@@ -338,7 +339,7 @@ export class PublicV1Service {
           focusKeyword: translation.focusKeyword,
           robots: translation.robots || 'index, follow',
           schemaType: translation.schemaType || 'BlogPosting',
-          customSchema: translation.customSchema || '',
+          customSchema: sanitizeCustomSchema(translation.customSchema),
           ogTitle: translation.ogTitle || translation.title,
           ogDescription: translation.ogDescription || translation.excerpt,
           ogImage: this.normalizeMediaUrl(translation.ogImage || b.featuredImage),
@@ -362,15 +363,14 @@ export class PublicV1Service {
    * Supports custom JSON-LD (e.g. FAQPage, HowTo) or dynamic schemaType (Article, NewsArticle, etc.)
    */
   private resolveSchemaJsonLd(b: any, translation: any): any {
+    const parsedCustom = parseCustomSchemaObject(translation.customSchema);
+    if (parsedCustom) {
+      return parsedCustom;
+    }
     if (translation.customSchema && typeof translation.customSchema === 'string' && translation.customSchema.trim()) {
-      try {
-        const parsed = JSON.parse(translation.customSchema.trim());
-        if (parsed && typeof parsed === 'object') {
-          return parsed;
-        }
-      } catch {
-        return translation.customSchema.trim();
-      }
+      this.logger.warn(
+        `[resolveSchemaJsonLd] Invalid customSchema JSON for blog ${b?.id || 'unknown'} (${translation.slug || ''}); falling back to auto schema.`,
+      );
     }
 
     const schemaType = translation.schemaType || 'BlogPosting';

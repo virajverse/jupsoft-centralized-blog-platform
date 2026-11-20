@@ -178,6 +178,40 @@ describe('Pipeline: SEO, Schema.org JSON-LD & Consumer Delivery (TRD §11, §12)
         href: 'https://digifynext.com/blog/geo-search-engine-optimization-2026-hi?lang=hi',
       });
     });
+
+    it('should strip <script> wrapper tags from customSchema and return parsed JSON-LD object', async () => {
+      const wrappedCustom = `<script type="application/ld+json">\n{\n  "@context": "https://schema.org",\n  "@type": "FAQPage",\n  "mainEntity": [{ "@type": "Question", "name": "What is GEO?", "acceptedAnswer": { "@type": "Answer", "text": "Generative Engine Optimization." } }]\n}\n</script>`;
+      mockPrisma.blogTranslation.findFirst.mockResolvedValue({
+        ...fullMockBlog.translations[0],
+        schemaType: 'TechArticle',
+        customSchema: wrappedCustom,
+        blog: fullMockBlog,
+      });
+
+      const res = (await service.getBlogBySlug('geo-search-engine-optimization-2026', 'site-growth', 'en')) as any;
+
+      expect(res.success).toBe(true);
+      expect(typeof res.data.schemaJsonLd).toBe('object');
+      expect(res.data.schemaJsonLd['@type']).toBe('FAQPage');
+      expect(Array.isArray(res.data.schemaJsonLd.mainEntity)).toBe(true);
+      expect(res.data.seo.customSchema).not.toContain('<script');
+    });
+
+    it('should fall back to valid auto-generated schema when customSchema is invalid JSON', async () => {
+      mockPrisma.blogTranslation.findFirst.mockResolvedValue({
+        ...fullMockBlog.translations[0],
+        schemaType: 'TechArticle',
+        customSchema: '{ broken json',
+        blog: fullMockBlog,
+      });
+
+      const res = (await service.getBlogBySlug('geo-search-engine-optimization-2026', 'site-growth', 'en')) as any;
+
+      expect(res.success).toBe(true);
+      expect(typeof res.data.schemaJsonLd).toBe('object');
+      expect(res.data.schemaJsonLd['@type']).toBe('TechArticle');
+      expect(res.data.schemaJsonLd.headline).toBe('GEO: The Future of Search in 2026');
+    });
   });
 
   // ═══════════════════════════════════════════════════════════════════════════
