@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo } from 'react';
 import { Website, Blog } from '../../types';
+import { APP_VERSION } from '../../utils/appVersion';
 import { 
   KeyRound, 
   Globe, 
@@ -409,6 +410,7 @@ export const DeveloperWorkspaceV2: React.FC<DeveloperWorkspaceV2Props> = ({
         database: 'connected',
         redis: 'connected',
         service: 'Jupsoft Centralized CMS Backend',
+        version: APP_VERSION,
         timestamp: new Date().toISOString(),
         uptime: 216000,
       },

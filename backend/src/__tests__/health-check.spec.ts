@@ -4,6 +4,8 @@
  */
 import { PublicV1Controller } from '../modules/public-v1/public-v1.controller';
 import { HttpStatus } from '@nestjs/common';
+import * as fs from 'fs';
+import * as path from 'path';
 
 describe('PublicV1Controller - Health & Readiness Probe', () => {
   let controller: PublicV1Controller;
@@ -34,6 +36,11 @@ describe('PublicV1Controller - Health & Readiness Probe', () => {
     expect(result.status).toBe('ok');
     expect(result.database).toBe('connected');
     expect(result.redis).toBe('connected');
+    const backendPkg = JSON.parse(
+      fs.readFileSync(path.resolve(__dirname, '../../package.json'), 'utf8'),
+    );
+    expect(result.version).toBe(backendPkg.version);
+    expect(result.version).toMatch(/^\d+\.\d+\.\d+$/);
     expect(mockResponse.status).not.toHaveBeenCalled();
   });
 

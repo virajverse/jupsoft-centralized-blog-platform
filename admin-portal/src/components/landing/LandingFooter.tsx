@@ -3,6 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { ShieldCheck, ArrowRight, ExternalLink, Heart } from 'lucide-react';
+import { APP_VERSION_LABEL } from '../../utils/appVersion';
 
 export const LandingFooter: React.FC = () => {
   return (
@@ -95,8 +96,12 @@ export const LandingFooter: React.FC = () => {
 
         <div className="mt-8 pt-6 border-t border-slate-200 dark:border-slate-800/50 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500 font-mono">
           <span>Architected & Maintained for Jupsoft Systems</span>
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-2">
             <span>Built with Next.js 16 & NestJS 11</span>
+            <span className="text-slate-400">•</span>
+            <span className="px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-semibold">
+              {APP_VERSION_LABEL}
+            </span>
           </div>
         </div>
       </div>

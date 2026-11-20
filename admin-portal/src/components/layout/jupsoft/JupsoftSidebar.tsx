@@ -6,6 +6,7 @@ import { usePathname, useSearchParams } from 'next/navigation';
 import { useBlogStore } from '../../../store/useBlogStore';
 import { useShallow } from 'zustand/react/shallow';
 import { canAccessModule, AppModule } from '../../../utils/permissions';
+import { APP_BUILD_LABEL, APP_VERSION_LABEL } from '../../../utils/appVersion';
 import {
   LayoutDashboard,
   FileText,
@@ -518,9 +519,12 @@ export const JupsoftSidebar: React.FC = () => {
           </div>
 
           {/* Drawer Footer Status */}
-          <div className="p-2.5 border-t border-slate-200 dark:border-slate-800/80 bg-white/50 dark:bg-slate-900/50 text-[10px] text-slate-400 dark:text-slate-500 font-mono flex items-center justify-between">
+          <div className="p-2.5 border-t border-slate-200 dark:border-slate-800/80 bg-white/50 dark:bg-slate-900/50 text-[10px] text-slate-400 dark:text-slate-500 font-mono flex items-center justify-between gap-2">
             <span className="truncate">Website: {isAllSites ? 'All Websites' : (websites.find(w => w.id === activeWebsiteId)?.name || 'Custom')}</span>
-            <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" title="Connected" />
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span title={`Blogary ${APP_BUILD_LABEL}`}>{APP_VERSION_LABEL}</span>
+              <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" title="Connected" />
+            </div>
           </div>
 
           {/* Drawer Collapse Button (Floating on the border edge) */}

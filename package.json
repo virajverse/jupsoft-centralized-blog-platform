@@ -1,6 +1,6 @@
 {
   "name": "jupsoft-blog-platform",
-  "version": "1.0.0",
+  "version": "2.5.0",
   "private": true,
   "description": "Jupsoft Centralized Multi-Site Blog Platform (Frontend Admin Portal & NestJS Backend)",
   "scripts": {

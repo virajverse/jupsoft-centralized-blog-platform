@@ -18,6 +18,7 @@ import { ApiTags, ApiOperation, ApiQuery, ApiHeader } from '@nestjs/swagger';
 import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import { PublicV1Service } from './public-v1.service';
 import { ApiKeyGuard } from '../../common/guards/api-key.guard';
+import { APP_COMMIT_SHA, APP_VERSION } from '../../common/utils/app-version.util';
 import { ApiKeyThrottlerGuard } from '../../common/guards/api-key-throttler.guard';
 import { AnalyticsService } from '../analytics/analytics.service';
 
@@ -71,6 +72,8 @@ export class PublicV1Controller {
       database: isDbActive ? 'connected' : 'disconnected',
       redis: isRedisActive ? 'connected' : 'offline',
       service: 'Jupsoft Centralized CMS Backend',
+      version: APP_VERSION,
+      ...(APP_COMMIT_SHA ? { commit: APP_COMMIT_SHA } : {}),
       timestamp: new Date().toISOString(),
       uptime: process.uptime(),
     };

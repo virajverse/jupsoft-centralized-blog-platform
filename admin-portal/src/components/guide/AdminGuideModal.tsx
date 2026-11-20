@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useBlogStore } from '../../store/useBlogStore';
 import { HELP_CATEGORIES, HelpCategory, HelpQuestion } from '../../data/helpCenterData';
+import { APP_VERSION_LABEL } from '../../utils/appVersion';
 import { 
   BookOpen, 
   X, 
@@ -676,7 +677,7 @@ The Jupsoft Centralized Content Platform consolidates editorial and publishing o
         <div className="px-4 sm:px-6 py-2.5 border-t border-slate-200/80 dark:border-slate-800 bg-slate-50/90 dark:bg-[#0f172a] flex items-center justify-between text-xs text-slate-500 shrink-0">
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            <span className="text-[11px]">Jupsoft Multi-Website Content Hub v2.4</span>
+            <span className="text-[11px]">Jupsoft Multi-Website Content Hub {APP_VERSION_LABEL}</span>
           </div>
 
           <button

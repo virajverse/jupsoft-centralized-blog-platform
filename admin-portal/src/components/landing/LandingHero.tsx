@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
+import { APP_VERSION_LABEL } from '../../utils/appVersion';
 import { 
   ArrowRight, 
   Globe, 
@@ -113,7 +114,7 @@ export const LandingHero: React.FC = () => {
                 <div className="h-4 w-[1px] bg-slate-300 dark:bg-slate-800 mx-1"></div>
                 <div className="flex items-center gap-2 text-xs font-mono text-slate-600 dark:text-slate-400">
                   <ShieldCheck className="w-3.5 h-3.5 text-indigo-500" />
-                  <span>Jupsoft Tiptap Editorial Studio v2.4</span>
+                  <span>Jupsoft Tiptap Editorial Studio {APP_VERSION_LABEL}</span>
                 </div>
               </div>
 

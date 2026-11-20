@@ -1,7 +1,35 @@
+import fs from "fs";
 import path from "path";
 import type { NextConfig } from "next";
 
+function resolveBuildGitSha(): string {
+  const fromEnv = (process.env.NEXT_PUBLIC_GIT_SHA || process.env.GIT_COMMIT_SHA || "").trim();
+  if (/^[0-9a-f]{7,40}$/i.test(fromEnv)) return fromEnv.slice(0, 7);
+
+  try {
+    const gitDir = path.resolve(__dirname, "..", ".git");
+    const headPath = path.join(gitDir, "HEAD");
+    if (!fs.existsSync(headPath)) return "";
+    const head = fs.readFileSync(headPath, "utf8").trim();
+    if (head.startsWith("ref:")) {
+      const refRel = head.replace(/^ref:\s*/, "").trim();
+      const refFile = path.join(gitDir, refRel);
+      if (fs.existsSync(refFile)) {
+        const sha = fs.readFileSync(refFile, "utf8").trim();
+        return /^[0-9a-f]{7,40}$/i.test(sha) ? sha.slice(0, 7) : "";
+      }
+      return "";
+    }
+    return /^[0-9a-f]{7,40}$/i.test(head) ? head.slice(0, 7) : "";
+  } catch {
+    return "";
+  }
+}
+
 const nextConfig: NextConfig = {
+  env: {
+    NEXT_PUBLIC_GIT_SHA: resolveBuildGitSha(),
+  },
   devIndicators: {
     position: 'bottom-right',
   },

@@ -9,6 +9,7 @@ import { AppModule } from './app.module';
 import helmet from 'helmet';
 import { JsonLogger } from './common/logger/json-logger';
 import { PrismaService } from './prisma/prisma.service';
+import { APP_VERSION } from './common/utils/app-version.util';
 
 async function bootstrap() {
   const nodeEnv = process.env.NODE_ENV || 'development';
@@ -301,7 +302,7 @@ async function bootstrap() {
     const config = new DocumentBuilder()
       .setTitle('Jupsoft Multi-Site Centralized Blog CMS API')
       .setDescription('Production-grade RESTful API engine.')
-      .setVersion('1.0')
+      .setVersion(APP_VERSION)
       .addBearerAuth()
       .build();
 
