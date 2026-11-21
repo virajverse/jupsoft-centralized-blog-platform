@@ -136,7 +136,14 @@ interface BlogState {
   deleteMediaItem: (id: string) => Promise<void> | void;
   updateMediaItem: (id: string, updates: { fileName?: string; altText?: string }) => Promise<MediaItem | void>;
   addCategory: (cat: Partial<Category> & { websiteId: string; name: string }) => Promise<Category | void>;
-  deleteCategory: (id: string, websiteId: string) => Promise<void>;
+  deleteCategory: (id: string, websiteId: string, force?: boolean) => Promise<{
+    success: boolean;
+    requiresConfirmation?: boolean;
+    affectedBlogsCount?: number;
+    hasChildren?: boolean;
+    childCount?: number;
+    message?: string;
+  }>;
   addTag: (tag: Partial<Tag> & { websiteId: string; name: string }) => Promise<Tag | void>;
   deleteTag: (id: string, websiteId: string) => Promise<void>;
   addWebsite: (site: Partial<Website>) => Promise<Website | void>;
@@ -1018,9 +1025,26 @@ export const useBlogStore = create<BlogState>()(
         }
       },
 
-      deleteCategory: async (id: string, websiteId: string) => {
+      deleteCategory: async (id: string, websiteId: string, force = false) => {
         try {
-          await apiClient.deleteCategory(id);
+          const res = await apiClient.deleteCategory(id, force);
+          if (!res || res.success === false) {
+            if (!res?.requiresConfirmation) {
+              set({
+                notification: {
+                  message: res?.message || 'Could not delete category.',
+                  type: 'warning',
+                },
+              });
+            }
+            return (
+              res || {
+                success: false,
+                message: 'Could not delete category.',
+              }
+            );
+          }
+
           set((state) => {
             const current = state.categories[websiteId] || [];
             return {
@@ -1028,12 +1052,20 @@ export const useBlogStore = create<BlogState>()(
                 ...state.categories,
                 [websiteId]: current.filter((c) => c.id !== id),
               },
-              notification: { message: 'Category deleted', type: 'info' },
+              blogs: state.blogs.map((b) =>
+                b.websiteId === websiteId && Array.isArray(b.categoryIds) && b.categoryIds.includes(id)
+                  ? { ...b, categoryIds: b.categoryIds.filter((cid) => cid !== id) }
+                  : b,
+              ),
+              notification: { message: 'Category deleted permanently.', type: 'info' },
             };
           });
+          return res;
         } catch (err: unknown) {
           console.error('Failed to delete category:', err);
-          set({ notification: { message: err instanceof Error ? err.message : 'Failed to delete category', type: 'warning' } });
+          const msg = err instanceof Error ? err.message : 'Failed to delete category';
+          set({ notification: { message: msg, type: 'warning' } });
+          return { success: false, message: msg };
         }
       },
 

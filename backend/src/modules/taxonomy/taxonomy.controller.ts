@@ -81,7 +81,7 @@ export class TaxonomyController {
       slug: c.slug,
       parentId: c.parentId,
       description: c.description,
-      count: c._count?.blogCategories ?? c.count ?? 0,
+      count: typeof c._count?.blogCategories === 'number' ? c._count.blogCategories : 0,
     }));
 
     await this.redis.set(cacheKey, result, 300);
@@ -157,11 +157,24 @@ export class TaxonomyController {
     }
     this.assertWebsiteAccess(category.websiteId, user);
 
-    // Guard against accidental orphan creation: check how many blogs use this category
+    const childCount = await this.prisma.category.count({ where: { parentId: id } });
+    if (childCount > 0) {
+      return {
+        success: false,
+        hasChildren: true,
+        childCount,
+        message: `Cannot delete "${category.name}" while it has ${childCount} subcategor${childCount === 1 ? 'y' : 'ies'}. Delete child categories first.`,
+      };
+    }
+
+    // Guard against accidental orphan creation: check both categoryIds array and blog_categories join table
     const affectedBlogsCount = await this.prisma.blog.count({
       where: {
         websiteId: category.websiteId,
-        categoryIds: { has: id },
+        OR: [
+          { categoryIds: { has: id } },
+          { blogCategories: { some: { categoryId: id } } },
+        ],
       },
     });
 
@@ -189,9 +202,13 @@ export class TaxonomyController {
 
     // Mirror to Supabase Cloud Backup (non-blocking)
     this.supabaseSync.deleteCategory(id).catch(() => {});
-    await this.redis.delPattern('admin:categories:*');
-    await this.redis.delPattern(`cats:${category.websiteId}*`);
-    await this.redis.delPattern(`blogs:${category.websiteId}:*`);
+    await Promise.allSettled([
+      this.redis.delPattern('admin:categories:*'),
+      this.redis.delPattern('admin:blogs:*'),
+      this.redis.delPattern(`cats:${category.websiteId}*`),
+      this.redis.delPattern(`blogs:${category.websiteId}:*`),
+      this.redis.delPattern(`search:${category.websiteId}:*`),
+    ]);
 
     await this.prisma.systemAuditLog.create({
       data: {
@@ -327,9 +344,13 @@ export class TaxonomyController {
 
     // Mirror to Supabase Cloud Backup (non-blocking)
     this.supabaseSync.deleteTag(id).catch(() => {});
-    await this.redis.delPattern('admin:tags:*');
-    await this.redis.delPattern(`tags:${tag.websiteId}*`);
-    await this.redis.delPattern(`blogs:${tag.websiteId}:*`);
+    await Promise.allSettled([
+      this.redis.delPattern('admin:tags:*'),
+      this.redis.delPattern('admin:blogs:*'),
+      this.redis.delPattern(`tags:${tag.websiteId}*`),
+      this.redis.delPattern(`blogs:${tag.websiteId}:*`),
+      this.redis.delPattern(`search:${tag.websiteId}:*`),
+    ]);
 
     await this.prisma.systemAuditLog.create({
       data: {

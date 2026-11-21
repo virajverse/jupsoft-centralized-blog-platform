@@ -599,8 +599,14 @@ export class BlogsService {
       this.logger.error(`[Mirror] syncBlog failed for new blog ${blog.id}: ${err.message}`);
     });
 
-    // Invalidate admin list caches so new draft appears immediately
-    await this.redis.delPattern('admin:blogs:*');
+    // Invalidate admin list & taxonomy count caches so new draft appears immediately
+    await Promise.allSettled([
+      this.redis.delPattern('admin:blogs:*'),
+      this.redis.delPattern('admin:categories:*'),
+      this.redis.delPattern('admin:tags:*'),
+      this.redis.delPattern(`cats:${dto.websiteId}*`),
+      this.redis.delPattern(`tags:${dto.websiteId}*`),
+    ]);
 
     return this.findOne(blog.id);
   }
@@ -946,6 +952,10 @@ export class BlogsService {
     ops.push(this.redis.delPattern(`blogs:${websiteId}:*`));
     ops.push(this.redis.delPattern(`search:${websiteId}:*`));
     ops.push(this.redis.delPattern('admin:blogs:*'));
+    ops.push(this.redis.delPattern('admin:categories:*'));
+    ops.push(this.redis.delPattern('admin:tags:*'));
+    ops.push(this.redis.delPattern(`cats:${websiteId}*`));
+    ops.push(this.redis.delPattern(`tags:${websiteId}*`));
     ops.push(this.redis.del(`redirects:${websiteId}`));
     ops.push(this.redis.delPattern('admin:redirects:*'));
     await Promise.allSettled(ops);
@@ -1190,9 +1200,13 @@ export class BlogsService {
         for (const wId of websiteIds) {
           cacheOps.push(this.redis.delPattern(`blogs:${wId}:*`));
           cacheOps.push(this.redis.delPattern(`search:${wId}:*`));
+          cacheOps.push(this.redis.delPattern(`cats:${wId}*`));
+          cacheOps.push(this.redis.delPattern(`tags:${wId}*`));
           cacheOps.push(this.redis.del(`redirects:${wId}`));
         }
         cacheOps.push(this.redis.delPattern('admin:blogs:*'));
+        cacheOps.push(this.redis.delPattern('admin:categories:*'));
+        cacheOps.push(this.redis.delPattern('admin:tags:*'));
         cacheOps.push(this.redis.delPattern('admin:redirects:*'));
 
         for (const blog of blogs) {

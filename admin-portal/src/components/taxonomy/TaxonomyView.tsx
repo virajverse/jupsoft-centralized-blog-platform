@@ -169,6 +169,8 @@ export const TaxonomyView: React.FC = () => {
     type: 'category' | 'tag';
     id: string;
     name: string;
+    forceDelete?: boolean;
+    affectedBlogsCount?: number;
   }>({
     isOpen: false,
     type: 'category',
@@ -250,8 +252,23 @@ export const TaxonomyView: React.FC = () => {
     if (deleteModal.type === 'category') {
       setDeletingCatId(deleteModal.id);
       try {
-        await deleteCategory(deleteModal.id, targetSiteId);
+        const res = await deleteCategory(
+          deleteModal.id,
+          targetSiteId,
+          Boolean(deleteModal.forceDelete),
+        );
+        if (res && !res.success && res.requiresConfirmation) {
+          setDeleteModal((prev) => ({
+            ...prev,
+            forceDelete: true,
+            affectedBlogsCount: res.affectedBlogsCount || 1,
+          }));
+          return;
+        }
         setDeleteModal({ isOpen: false, type: 'category', id: '', name: '' });
+        if (res?.success && targetSiteId) {
+          await fetchCategories(targetSiteId);
+        }
       } finally {
         setDeletingCatId(null);
       }
@@ -432,10 +449,10 @@ export const TaxonomyView: React.FC = () => {
                   }
                   const isExpanded = Boolean(expandedParents[cat.id]);
                   const hasChildren = !isChild && childCount > 0;
-                  const catCount = Math.max(
-                    typeof cat.count === 'number' ? cat.count : 0,
-                    categoryPostCounts.get(cat.id) ?? 0
-                  );
+                  const catCount =
+                    typeof cat.count === 'number'
+                      ? cat.count
+                      : (categoryPostCounts.get(cat.id) ?? 0);
                   return (
                     <div
                       key={cat.id}
@@ -561,10 +578,10 @@ export const TaxonomyView: React.FC = () => {
                 <div className="py-8 text-center text-xs text-slate-400 w-full">No tags created yet.</div>
               ) : (
                 siteTags.map((tag) => {
-                  const tagCount = Math.max(
-                    typeof tag.count === 'number' ? tag.count : 0,
-                    tagPostCounts.get(tag.id) ?? 0
-                  );
+                  const tagCount =
+                    typeof tag.count === 'number'
+                      ? tag.count
+                      : (tagPostCounts.get(tag.id) ?? 0);
                   return (
                     <span
                       key={tag.id}
@@ -593,11 +610,25 @@ export const TaxonomyView: React.FC = () => {
       {/* Delete Taxonomy Confirmation Modal */}
       <DeleteConfirmModal
         isOpen={deleteModal.isOpen}
-        title={deleteModal.type === 'category' ? 'Delete Category' : 'Delete Tag'}
+        title={
+          deleteModal.forceDelete
+            ? 'Category In Use — Confirm Force Delete'
+            : deleteModal.type === 'category'
+            ? 'Delete Category'
+            : 'Delete Tag'
+        }
         itemName={deleteModal.type === 'category' ? deleteModal.name : `#${deleteModal.name}`}
         itemType={deleteModal.type}
-        message={`Are you sure you want to permanently delete this ${deleteModal.type}? It will be removed from all associated blogs.`}
-        confirmText={`Delete ${deleteModal.type === 'category' ? 'Category' : 'Tag'}`}
+        message={
+          deleteModal.forceDelete
+            ? `"${deleteModal.name}" is currently assigned to ${deleteModal.affectedBlogsCount || 1} article(s). Force deleting will permanently delete this category and unlink it from all assigned blogs.`
+            : `Are you sure you want to permanently delete this ${deleteModal.type}? It will be removed from all associated blogs.`
+        }
+        confirmText={
+          deleteModal.forceDelete
+            ? `Force Delete (${deleteModal.affectedBlogsCount || 1} Articles)`
+            : `Delete ${deleteModal.type === 'category' ? 'Category' : 'Tag'}`
+        }
         isLoading={Boolean(deletingCatId || deletingTagId)}
         onConfirm={handleConfirmDelete}
         onClose={() => setDeleteModal({ isOpen: false, type: 'category', id: '', name: '' })}

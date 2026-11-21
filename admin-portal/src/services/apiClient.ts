@@ -881,8 +881,8 @@ class ApiClient {
     });
   }
 
-  async deleteCategory(id: string): Promise<{ success: boolean; message?: string }> {
-    return this.request(`/admin/categories/${id}`, { method: 'DELETE' });
+  async deleteCategory(id: string, force = false): Promise<{ success: boolean; requiresConfirmation?: boolean; affectedBlogsCount?: number; hasChildren?: boolean; childCount?: number; message?: string }> {
+    return this.request(`/admin/categories/${id}${force ? '?force=true' : ''}`, { method: 'DELETE' });
   }
 
   async getTags(websiteId?: string): Promise<Tag[]> {
