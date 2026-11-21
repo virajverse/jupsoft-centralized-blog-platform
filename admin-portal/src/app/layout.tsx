@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Jupsoft Blog Engine | Centralized Multi-Site CMS",
+  title: "Blogary by Jupsoft | Centralized Multi-Site Blog CMS",
   description: "Enterprise multi-tenant blog authoring, live SEO auditor, and editorial workflow management portal for Jupsoft Systems",
   robots: {
     index: false,
