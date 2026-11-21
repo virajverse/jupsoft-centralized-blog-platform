@@ -95,6 +95,8 @@ import {
 import {
   sanitizeCustomSchemaInput,
   validateCustomSchema,
+  sanitizeCanonicalUrlInput,
+  isValidCanonicalUrl,
 } from '../../utils/schemaUtils';
 import { BlogEditorSkeleton } from './BlogEditorSkeleton';
 
@@ -1880,12 +1882,15 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ blogId }) => {
       };
     }
 
-    // Normalize empty paragraphs and strip any <script> wrappers from customSchema across all authored translations
+    // Normalize empty paragraphs, canonical URLs, and strip <script> wrappers from customSchema across all authored translations
     for (const l of (['en', 'hi', 'fr', 'ar'] as LanguageCode[])) {
       if (cleanedTranslations[l]) {
         const sanitizedSchema = cleanedTranslations[l].seo?.customSchema
           ? sanitizeCustomSchemaInput(cleanedTranslations[l].seo.customSchema).cleaned
           : cleanedTranslations[l].seo?.customSchema;
+        const sanitizedCanonical = cleanedTranslations[l].seo?.canonicalUrl
+          ? sanitizeCanonicalUrlInput(cleanedTranslations[l].seo.canonicalUrl).cleaned.trim()
+          : '';
         cleanedTranslations[l] = {
           ...cleanedTranslations[l],
           ...(cleanedTranslations[l].content
@@ -1893,6 +1898,7 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ blogId }) => {
             : {}),
           seo: {
             ...cleanedTranslations[l].seo,
+            canonicalUrl: sanitizedCanonical,
             customSchema: sanitizedSchema || '',
           },
         };
@@ -3255,10 +3261,31 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ blogId }) => {
                   <input
                     type="text"
                     value={activeTrans.seo.canonicalUrl}
-                    onChange={(e) => updateActiveSeoField('canonicalUrl', e.target.value)}
+                    onChange={(e) => {
+                      const { cleaned, strippedLinkTag } = sanitizeCanonicalUrlInput(e.target.value);
+                      updateActiveSeoField('canonicalUrl', cleaned);
+                      if (strippedLinkTag) {
+                        showNotification('Extracted canonical URL from <link> tag.', 'info');
+                      }
+                    }}
+                    onBlur={(e) => {
+                      const trimmed = e.target.value.trim();
+                      if (trimmed !== e.target.value) {
+                        updateActiveSeoField('canonicalUrl', trimmed);
+                      }
+                    }}
                     placeholder="https://..."
-                    className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 font-mono focus:outline-none focus:border-slate-400"
+                    className={`w-full bg-slate-50 dark:bg-slate-900 border rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 font-mono focus:outline-none ${
+                      !isValidCanonicalUrl(activeTrans.seo.canonicalUrl)
+                        ? 'border-rose-400 dark:border-rose-700 focus:border-rose-500'
+                        : 'border-slate-200 dark:border-slate-800 focus:border-slate-400'
+                    }`}
                   />
+                  {!isValidCanonicalUrl(activeTrans.seo.canonicalUrl) && (
+                    <p className="text-[10px] text-rose-500">
+                      Canonical URL must be a valid http:// or https:// URL.
+                    </p>
+                  )}
                 </div>
 
                 {/* Schema Type Selector & Custom JSON-LD */}

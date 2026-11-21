@@ -120,3 +120,42 @@ export function validateCustomSchema(raw?: string | null): SchemaValidationResul
     };
   }
 }
+
+const LINK_HREF_REGEX = /<link\b[^>]*\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>/i;
+
+export interface SanitizedCanonicalResult {
+  cleaned: string;
+  strippedLinkTag: boolean;
+}
+
+/**
+ * Extracts href URL if a <link rel="canonical" ...> tag was pasted, otherwise leaves typing intact for input editing.
+ */
+export function sanitizeCanonicalUrlInput(raw?: string | null): SanitizedCanonicalResult {
+  if (!raw || typeof raw !== 'string') {
+    return { cleaned: '', strippedLinkTag: false };
+  }
+
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { cleaned: '', strippedLinkTag: false };
+  }
+
+  const match = LINK_HREF_REGEX.exec(trimmed);
+  if (match) {
+    const extracted = (match[1] || match[2] || match[3] || '').trim();
+    return { cleaned: extracted, strippedLinkTag: true };
+  }
+
+  return { cleaned: raw, strippedLinkTag: false };
+}
+
+/**
+ * Validates that an entered Canonical URL is empty or a valid http/https URL.
+ */
+export function isValidCanonicalUrl(raw?: string | null): boolean {
+  const { cleaned } = sanitizeCanonicalUrlInput(raw);
+  const value = cleaned.trim();
+  if (!value) return true;
+  return /^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(value);
+}

@@ -4,7 +4,7 @@
  */
 import { validate } from 'class-validator';
 import { plainToInstance } from 'class-transformer';
-import { CreateBlogDto, TransitionBlogStatusDto } from '../modules/blogs/dto/create-blog.dto';
+import { CreateBlogDto, UpdateBlogDto, TransitionBlogStatusDto } from '../modules/blogs/dto/create-blog.dto';
 
 function collectConstraints(errors: any[]): string[] {
   const result: string[] = [];
@@ -257,5 +257,46 @@ describe('DTO Validation — Boundary Value Analysis', () => {
     });
     expect(errors.length).toBeGreaterThan(0);
     expect(errors.some((e) => e.includes('slug must contain only lowercase'))).toBe(true);
+  });
+
+  // ── Legacy mixed-case slugs & canonical tag/whitespace normalization on UpdateBlogDto ─
+  it('should allow legacy mixed-case slugs on UpdateBlogDto while rejecting unsafe characters', async () => {
+    const validUpdateErrors = await validateDto(UpdateBlogDto, {
+      translations: [
+        {
+          lang: 'en',
+          title: 'Top 10 School ERP Software Providers in India',
+          slug: 'top-10-school-ERP-software-providers-in-India',
+          canonicalUrl: ' <link rel="canonical" href="https://jupsoft.com/blog/top-10-school-erp-software-providers-in-india" /> ',
+        },
+      ],
+    });
+    expect(validUpdateErrors).toHaveLength(0);
+
+    const invalidSlugErrors = await validateDto(UpdateBlogDto, {
+      translations: [
+        {
+          lang: 'en',
+          title: 'Bad Slug',
+          slug: 'invalid slug/with spaces',
+        },
+      ],
+    });
+    expect(invalidSlugErrors.length).toBeGreaterThan(0);
+  });
+
+  it('should reject invalid canonicalUrl strings even after trimming', async () => {
+    const errors = await validateDto(UpdateBlogDto, {
+      translations: [
+        {
+          lang: 'en',
+          title: 'Test Title',
+          slug: 'test-title',
+          canonicalUrl: 'javascript:alert(1)',
+        },
+      ],
+    });
+    expect(errors.length).toBeGreaterThan(0);
+    expect(errors.some((e) => e.includes('canonicalUrl must be a valid HTTP/HTTPS URL'))).toBe(true);
   });
 });

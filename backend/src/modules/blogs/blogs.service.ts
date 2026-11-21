@@ -5,7 +5,7 @@ import { CreateBlogDto, UpdateBlogDto, TransitionBlogStatusDto } from './dto/cre
 import { AuthenticatedUser } from '../../common/interfaces/auth-user.interface';
 import { RedisProvider } from '../../common/providers/redis.provider';
 import { sanitizeContent } from '../../common/pipes/html-sanitize.pipe'; // TRD §15: XSS protection
-import { sanitizeCustomSchema } from '../../common/utils/schema-sanitizer';
+import { sanitizeCustomSchema, sanitizeCanonicalUrl } from '../../common/utils/schema-sanitizer';
 import { EmailService } from '../email/email.service'; // AWS SES workflow notifications
 import { SupabaseSyncService } from '../supabase-sync/supabase-sync.service';
 
@@ -458,7 +458,7 @@ export class BlogsService {
               metaTitle: t.metaTitle || t.title,
               metaDescription: t.metaDescription || t.excerpt || '',
               metaKeywords: t.metaKeywords || '',
-              canonicalUrl: t.canonicalUrl || '',
+              canonicalUrl: sanitizeCanonicalUrl(t.canonicalUrl),
               focusKeyword: t.focusKeyword || '',
               robots: t.robots || 'index, follow',
               schemaType: t.schemaType || 'BlogPosting',
@@ -831,7 +831,7 @@ export class BlogsService {
               metaTitle: t.metaTitle,
               metaDescription: t.metaDescription,
               metaKeywords: t.metaKeywords,
-              canonicalUrl: t.canonicalUrl,
+              canonicalUrl: t.canonicalUrl !== undefined ? sanitizeCanonicalUrl(t.canonicalUrl) : undefined,
               focusKeyword: t.focusKeyword,
               robots: t.robots,
               schemaType: t.schemaType !== undefined ? t.schemaType : undefined,
@@ -853,7 +853,7 @@ export class BlogsService {
               metaTitle: t.metaTitle || t.title,
               metaDescription: t.metaDescription || '',
               metaKeywords: t.metaKeywords || '',
-              canonicalUrl: t.canonicalUrl || '',
+              canonicalUrl: sanitizeCanonicalUrl(t.canonicalUrl),
               focusKeyword: t.focusKeyword || '',
               robots: t.robots || 'index, follow',
               schemaType: t.schemaType || 'BlogPosting',

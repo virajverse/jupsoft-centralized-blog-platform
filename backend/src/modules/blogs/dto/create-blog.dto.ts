@@ -15,8 +15,9 @@ import {
   ValidateIf,
   IsDateString,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Type, Transform } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
+import { sanitizeCanonicalUrl } from '../../../common/utils/schema-sanitizer';
 
 export const BLOG_STATUSES = [
   'Draft',
@@ -28,7 +29,7 @@ export const BLOG_STATUSES = [
 ] as const;
 export type BlogStatusType = (typeof BLOG_STATUSES)[number];
 
-export class BlogTranslationInputDto {
+export class BaseBlogTranslationInputDto {
   @ApiProperty({ example: 'en' })
   @IsString()
   @IsNotEmpty()
@@ -39,15 +40,6 @@ export class BlogTranslationInputDto {
   @IsNotEmpty()
   @MaxLength(300)
   title: string;
-
-  @ApiProperty({ example: 'the-ai-powered-shift-in-modern-cloud-erp' })
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(200)
-  @Matches(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, {
-    message: 'slug must contain only lowercase alphanumeric characters and hyphens',
-  })
-  slug: string;
 
   @ApiProperty({ example: 'How cloud ERP systems are transforming operations.' })
   @IsString()
@@ -79,6 +71,7 @@ export class BlogTranslationInputDto {
   metaKeywords?: string;
 
   @ApiProperty({ required: false })
+  @Transform(({ value }) => (typeof value === 'string' ? sanitizeCanonicalUrl(value) : value))
   @IsString()
   @IsOptional()
   @ValidateIf((o) => !!o.canonicalUrl)
@@ -134,6 +127,30 @@ export class BlogTranslationInputDto {
   @IsString()
   @IsOptional()
   twitterImage?: string;
+}
+
+export class BlogTranslationInputDto extends BaseBlogTranslationInputDto {
+  @ApiProperty({ example: 'the-ai-powered-shift-in-modern-cloud-erp' })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(200)
+  @Matches(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, {
+    message: 'slug must contain only lowercase alphanumeric characters and hyphens',
+  })
+  slug: string;
+}
+
+export class UpdateBlogTranslationInputDto extends BaseBlogTranslationInputDto {
+  @ApiProperty({ example: 'the-ai-powered-shift-in-modern-cloud-erp' })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(200)
+  @Matches(/^[a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)*$/, {
+    message: 'slug must contain only alphanumeric characters and hyphens',
+  })
+  slug: string;
 }
 
 export class CreateBlogDto {
@@ -275,12 +292,12 @@ export class UpdateBlogDto {
   @IsOptional()
   authorAvatar?: string;
 
-  @ApiProperty({ type: [BlogTranslationInputDto], required: false })
+  @ApiProperty({ type: [UpdateBlogTranslationInputDto], required: false })
   @IsArray()
   @IsOptional()
   @ValidateNested({ each: true })
-  @Type(() => BlogTranslationInputDto)
-  translations?: BlogTranslationInputDto[];
+  @Type(() => UpdateBlogTranslationInputDto)
+  translations?: UpdateBlogTranslationInputDto[];
 }
 
 export class TransitionBlogStatusDto {

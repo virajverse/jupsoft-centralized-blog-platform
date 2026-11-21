@@ -80,3 +80,20 @@ export function parseCustomSchemaObject(
   }
   return null;
 }
+
+const LINK_HREF_REGEX = /<link\b[^>]*\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>/i;
+
+/**
+ * Trims canonicalUrl whitespace and extracts the href value if an HTML <link rel="canonical" ...> tag was pasted.
+ */
+export function sanitizeCanonicalUrl(raw?: string | null): string {
+  if (!raw || typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+
+  const match = LINK_HREF_REGEX.exec(trimmed);
+  if (match) {
+    return (match[1] || match[2] || match[3] || '').trim();
+  }
+  return trimmed;
+}
