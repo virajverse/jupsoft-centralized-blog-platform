@@ -18,13 +18,20 @@ import {
 import { Blog, Website, UserRole, LanguageCode } from '../../types';
 import { canCreateBlog, canDeleteBlog } from '../../utils/permissions';
 import { useBlogStore } from '../../store/useBlogStore';
-import { apiClient } from '../../services/apiClient';
+import { apiClient, BlogStatusCounts } from '../../services/apiClient';
 import { DeleteConfirmModal } from '../common/DeleteConfirmModal';
 
 interface JupsoftBlogListViewProps {
   blogs: Blog[];
   baseBlogs: Blog[];
   filteredBlogs: Blog[];
+  totalRecords?: number;
+  totalPages?: number;
+  currentPage?: number;
+  pageSize?: number;
+  statusCounts?: BlogStatusCounts;
+  onPageChange?: (page: number) => void;
+  onPageSizeChange?: (size: number) => void;
   activeWebsiteId: string;
   websites: Website[];
   activeRole: UserRole;
@@ -38,8 +45,9 @@ interface JupsoftBlogListViewProps {
   handleTenantChange: (tenant: string) => void;
   handleSearchChange: (val: string) => void;
   clearSearch: () => void;
-  deleteBlog: (id: string) => void;
-  fetchBlogs: () => void;
+  deleteBlog: (id: string) => Promise<void> | void;
+  deleteBlogsBulk?: (ids: string[]) => Promise<void>;
+  fetchBlogs: () => Promise<void> | void;
   isLoading: boolean;
 }
 
@@ -48,6 +56,13 @@ const ALL_LANGUAGES: LanguageCode[] = ['en', 'hi', 'fr', 'ar'];
 export const JupsoftBlogListView: React.FC<JupsoftBlogListViewProps> = ({
   baseBlogs,
   filteredBlogs,
+  totalRecords: serverTotalRecords,
+  totalPages: serverTotalPages,
+  currentPage: serverCurrentPage,
+  pageSize: serverPageSize,
+  statusCounts,
+  onPageChange,
+  onPageSizeChange,
   activeWebsiteId,
   websites,
   activeRole,
@@ -60,12 +75,14 @@ export const JupsoftBlogListView: React.FC<JupsoftBlogListViewProps> = ({
   handleSearchChange,
   clearSearch,
   deleteBlog,
+  deleteBlogsBulk: propDeleteBlogsBulk,
   fetchBlogs,
   isLoading,
 }) => {
   const categories = useBlogStore((s) => s.categories);
   const showNotification = useBlogStore((s) => s.showNotification);
-  const deleteBlogsBulk = useBlogStore((s) => s.deleteBlogsBulk);
+  const storeDeleteBlogsBulk = useBlogStore((s) => s.deleteBlogsBulk);
+  const deleteBlogsBulk = propDeleteBlogsBulk || storeDeleteBlogsBulk;
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [isDeletingBulk, setIsDeletingBulk] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -133,25 +150,36 @@ export const JupsoftBlogListView: React.FC<JupsoftBlogListViewProps> = ({
     }
   };
 
-  // Pagination state (0-delay performance)
-  const [currentPage, setCurrentPage] = useState<number>(1);
-  const [pageSize, setPageSize] = useState<number>(15);
+  // Server-side or fallback client pagination state
+  const isServerPaginated = typeof serverTotalRecords === 'number' && typeof onPageChange === 'function';
+  const [localPage, setLocalPage] = useState<number>(1);
+  const [localPageSize, setLocalPageSize] = useState<number>(15);
 
   React.useEffect(() => {
-    queueMicrotask(() => setCurrentPage(1));
-  }, [selectedStatus, selectedTenantFilter, queryParam]);
+    if (!isServerPaginated) {
+      queueMicrotask(() => setLocalPage(1));
+    }
+  }, [isServerPaginated, selectedStatus, selectedTenantFilter, queryParam]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredBlogs.length / pageSize));
-  const safeCurrentPage = Math.min(currentPage, totalPages);
-  const paginatedBlogs = filteredBlogs.slice((safeCurrentPage - 1) * pageSize, safeCurrentPage * pageSize);
+  const pageSize = isServerPaginated ? (serverPageSize || 15) : localPageSize;
+  const effectiveTotalRecords = isServerPaginated ? serverTotalRecords : filteredBlogs.length;
+  const totalPages = isServerPaginated
+    ? Math.max(1, serverTotalPages || Math.ceil(effectiveTotalRecords / pageSize))
+    : Math.max(1, Math.ceil(filteredBlogs.length / pageSize));
+  const safeCurrentPage = isServerPaginated
+    ? Math.min(serverCurrentPage || 1, totalPages)
+    : Math.min(localPage, totalPages);
+  const paginatedBlogs = isServerPaginated
+    ? filteredBlogs
+    : filteredBlogs.slice((safeCurrentPage - 1) * pageSize, safeCurrentPage * pageSize);
 
   const statuses = [
-    { label: 'All', value: 'All', count: baseBlogs.length },
-    { label: 'Published', value: 'Published', count: baseBlogs.filter((b) => b.status === 'Published').length },
-    { label: 'In Review', value: 'Under Review', count: baseBlogs.filter((b) => b.status === 'Under Review').length },
-    { label: 'Approved', value: 'Approved', count: baseBlogs.filter((b) => b.status === 'Approved').length },
-    { label: 'Drafts', value: 'Draft', count: baseBlogs.filter((b) => b.status === 'Draft').length },
-    { label: 'Scheduled', value: 'Scheduled', count: baseBlogs.filter((b) => b.status === 'Scheduled').length },
+    { label: 'All', value: 'All', count: statusCounts ? statusCounts.All : baseBlogs.length },
+    { label: 'Published', value: 'Published', count: statusCounts ? statusCounts.Published : baseBlogs.filter((b) => b.status === 'Published').length },
+    { label: 'In Review', value: 'Under Review', count: statusCounts ? statusCounts['Under Review'] : baseBlogs.filter((b) => b.status === 'Under Review').length },
+    { label: 'Approved', value: 'Approved', count: statusCounts ? statusCounts.Approved : baseBlogs.filter((b) => b.status === 'Approved').length },
+    { label: 'Drafts', value: 'Draft', count: statusCounts ? statusCounts.Draft : baseBlogs.filter((b) => b.status === 'Draft').length },
+    { label: 'Scheduled', value: 'Scheduled', count: statusCounts ? statusCounts.Scheduled : baseBlogs.filter((b) => b.status === 'Scheduled').length },
   ];
 
   const handleToggleSelectAll = () => {
@@ -649,16 +677,21 @@ export const JupsoftBlogListView: React.FC<JupsoftBlogListViewProps> = ({
             <span>
               {isLoading
                 ? 'Fetching latest records...'
-                : filteredBlogs.length === 0
+                : effectiveTotalRecords === 0
                 ? 'Showing 0 records'
-                : `Showing ${(safeCurrentPage - 1) * pageSize + 1}-${Math.min(safeCurrentPage * pageSize, filteredBlogs.length)} of ${filteredBlogs.length} records`}
+                : `Showing ${(safeCurrentPage - 1) * pageSize + 1}-${Math.min(safeCurrentPage * pageSize, effectiveTotalRecords)} of ${effectiveTotalRecords} records`}
             </span>
             <span className="text-slate-300 dark:text-slate-700">|</span>
             <select
               value={pageSize}
               onChange={(e) => {
-                setPageSize(Number(e.target.value));
-                setCurrentPage(1);
+                const nextSize = Number(e.target.value);
+                if (isServerPaginated && onPageSizeChange) {
+                  onPageSizeChange(nextSize);
+                } else {
+                  setLocalPageSize(nextSize);
+                  setLocalPage(1);
+                }
               }}
               className="bg-transparent border border-slate-200 dark:border-slate-700 rounded px-1.5 py-0.5 text-[10px] text-slate-700 dark:text-slate-300 cursor-pointer"
             >
@@ -671,7 +704,11 @@ export const JupsoftBlogListView: React.FC<JupsoftBlogListViewProps> = ({
           <div className="flex items-center gap-1">
             <button
               type="button"
-              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+              onClick={() => {
+                const prev = Math.max(1, safeCurrentPage - 1);
+                if (isServerPaginated && onPageChange) onPageChange(prev);
+                else setLocalPage(prev);
+              }}
               disabled={safeCurrentPage <= 1}
               className="p-1 rounded text-slate-500 hover:text-slate-900 dark:hover:text-white disabled:text-slate-300 dark:disabled:text-slate-600 disabled:cursor-not-allowed cursor-pointer transition-colors"
               title="Previous Page"
@@ -683,7 +720,11 @@ export const JupsoftBlogListView: React.FC<JupsoftBlogListViewProps> = ({
             </span>
             <button
               type="button"
-              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+              onClick={() => {
+                const next = Math.min(totalPages, safeCurrentPage + 1);
+                if (isServerPaginated && onPageChange) onPageChange(next);
+                else setLocalPage(next);
+              }}
               disabled={safeCurrentPage >= totalPages}
               className="p-1 rounded text-slate-500 hover:text-slate-900 dark:hover:text-white disabled:text-slate-300 dark:disabled:text-slate-600 disabled:cursor-not-allowed cursor-pointer transition-colors"
               title="Next Page"

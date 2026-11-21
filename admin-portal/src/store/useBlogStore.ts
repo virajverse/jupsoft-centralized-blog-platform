@@ -15,7 +15,7 @@ import {
   SystemAuditLog,
   PlatformModuleConfig
 } from '../types';
-import { apiClient, BlogPayloadInput } from '../services/apiClient'; // TRD §12: live API integration
+import { apiClient, BlogPayloadInput, BlogListResponse, BlogStatusCounts } from '../services/apiClient'; // TRD §12: live API integration
 import { cleanAvatarUrl, isGlobalScopeRole } from '../utils/permissions';
 import {
   INITIAL_WEBSITES,
@@ -23,6 +23,55 @@ import {
 } from '../data/initialData';
 import { resolveEffectiveWebsiteId } from '../utils/tenantHelper';
 
+const ADMIN_BLOG_PAGE_SIZE = 100;
+
+/**
+ * Fetches every page of blogs for the given tenant scope so dashboard metrics,
+ * sidebar badges, and kanban columns are never truncated at 100 items.
+ */
+async function fetchAllBlogPages(websiteId?: string): Promise<{
+  blogs: Blog[];
+  statusCounts: BlogStatusCounts | null;
+}> {
+  const scopedWebsiteId = websiteId && websiteId !== 'all' ? websiteId : undefined;
+  const firstRes = await apiClient.getBlogs({
+    websiteId: scopedWebsiteId,
+    page: 1,
+    limit: ADMIN_BLOG_PAGE_SIZE,
+  });
+
+  if (!firstRes || !Array.isArray(firstRes.data)) {
+    return { blogs: [], statusCounts: null };
+  }
+
+  const total = typeof firstRes.total === 'number' ? firstRes.total : firstRes.data.length;
+  const totalPages = firstRes.totalPages || Math.max(1, Math.ceil(total / ADMIN_BLOG_PAGE_SIZE));
+  const combined: Blog[] = [...firstRes.data];
+
+  if (totalPages > 1) {
+    const restRequests: Promise<BlogListResponse>[] = [];
+    for (let p = 2; p <= totalPages; p += 1) {
+      restRequests.push(
+        apiClient.getBlogs({
+          websiteId: scopedWebsiteId,
+          page: p,
+          limit: ADMIN_BLOG_PAGE_SIZE,
+        }),
+      );
+    }
+    const restResponses = await Promise.all(restRequests);
+    for (const r of restResponses) {
+      if (r && Array.isArray(r.data)) {
+        combined.push(...r.data);
+      }
+    }
+  }
+
+  return {
+    blogs: combined,
+    statusCounts: firstRes.statusCounts || null,
+  };
+}
 
 interface BlogState {
   websites: Website[];
@@ -30,6 +79,7 @@ interface BlogState {
   activeRole: UserRole;
   activeView: 'dashboard' | 'blogs' | 'editor' | 'workflow' | 'media' | 'analytics' | 'settings' | 'categories';
   blogs: Blog[];
+  blogStatusCountsBySite: Record<string, BlogStatusCounts>;
   categories: Record<string, Category[]>;
   tags: Record<string, Tag[]>;
   media: MediaItem[];
@@ -52,6 +102,7 @@ interface BlogState {
   isLoading: boolean;
 
   // Actions
+  setSiteStatusCounts: (siteKey: string, counts: BlogStatusCounts) => void;
   fetchBlogs: (overrideSiteId?: string) => Promise<void>;
   prefetchOtherSites: (currentSiteId?: string) => Promise<void>;
   fetchWebsites: () => Promise<void>;
@@ -116,6 +167,7 @@ export const useBlogStore = create<BlogState>()(
       activeRole: 'Super Admin',
       activeView: 'dashboard',
       blogs: [],
+  blogStatusCountsBySite: {},
       categories: {},
       tags: {},
       media: [],
@@ -134,6 +186,15 @@ export const useBlogStore = create<BlogState>()(
       currentUser: null,
       isLoading: false,
 
+      setSiteStatusCounts: (siteKey: string, counts: BlogStatusCounts) => {
+        set((state) => ({
+          blogStatusCountsBySite: {
+            ...state.blogStatusCountsBySite,
+            [siteKey]: counts,
+          },
+        }));
+      },
+
       fetchBlogs: async (overrideSiteId?: string) => {
         set({ isLoading: true });
         try {
@@ -144,29 +205,35 @@ export const useBlogStore = create<BlogState>()(
             siteId = 'all';
             set({ activeWebsiteId: 'all' });
           }
-          const res = await apiClient.getBlogs({
-            websiteId: siteId === 'all' ? undefined : siteId,
-            limit: 100,
+          const { blogs: fetchedBlogs, statusCounts } = await fetchAllBlogPages(
+            siteId === 'all' ? undefined : siteId,
+          );
+          set((state) => {
+            const currentSite = siteId;
+            const base = currentSite === 'all'
+              ? []
+              : state.blogs.filter((b) => b.websiteId !== currentSite);
+            const map = new Map<string, Blog>();
+            base.forEach((b) => map.set(b.id, b));
+            fetchedBlogs.forEach((b: Blog) => map.set(b.id, b));
+            return {
+              blogs: Array.from(map.values()),
+              ...(statusCounts
+                ? {
+                    blogStatusCountsBySite: {
+                      ...state.blogStatusCountsBySite,
+                      [currentSite]: statusCounts,
+                    },
+                  }
+                : {}),
+              isLoading: false,
+            };
           });
-          if (res && Array.isArray(res.data)) {
-            set((state) => {
-              const currentSite = siteId;
-              const base = currentSite === 'all'
-                ? []
-                : state.blogs.filter((b) => b.websiteId !== currentSite);
-              const map = new Map<string, Blog>();
-              base.forEach((b) => map.set(b.id, b));
-              res.data.forEach((b: Blog) => map.set(b.id, b));
-              return { blogs: Array.from(map.values()), isLoading: false };
-            });
-            // Asynchronously prefetch remaining tenant blogs for 0ms instant tab switching
-            if (siteId !== 'all') {
-              setTimeout(() => {
-                get().prefetchOtherSites(siteId);
-              }, 250);
-            }
-          } else {
-            set({ isLoading: false });
+          // Asynchronously prefetch remaining tenant blogs for 0ms instant tab switching
+          if (siteId !== 'all') {
+            setTimeout(() => {
+              get().prefetchOtherSites(siteId);
+            }, 250);
           }
         } catch (err) {
           console.warn('apiClient.getBlogs failed, keeping local store:', err);
@@ -188,28 +255,44 @@ export const useBlogStore = create<BlogState>()(
           );
           if (missingSites.length === 0) return;
 
-          // Single batch prefetch for superadmin or multi-tenant scope
+          // Single batch multi-page prefetch for superadmin or per-tenant scope
           if (isSuperAdmin && currentSiteId !== 'all') {
-            const res = await apiClient.getBlogs({ limit: 100 });
-            if (res && Array.isArray(res.data)) {
+            const { blogs: allBlogs, statusCounts } = await fetchAllBlogPages();
+            set((state) => {
+              const map = new Map<string, Blog>();
+              state.blogs.forEach((b) => map.set(b.id, b));
+              allBlogs.forEach((b: Blog) => map.set(b.id, b));
+              return {
+                blogs: Array.from(map.values()),
+                ...(statusCounts
+                  ? {
+                      blogStatusCountsBySite: {
+                        ...state.blogStatusCountsBySite,
+                        all: statusCounts,
+                      },
+                    }
+                  : {}),
+              };
+            });
+          } else {
+            for (const site of missingSites) {
+              const { blogs: siteBlogs, statusCounts } = await fetchAllBlogPages(site.id);
               set((state) => {
                 const map = new Map<string, Blog>();
                 state.blogs.forEach((b) => map.set(b.id, b));
-                res.data.forEach((b: Blog) => map.set(b.id, b));
-                return { blogs: Array.from(map.values()) };
+                siteBlogs.forEach((b: Blog) => map.set(b.id, b));
+                return {
+                  blogs: Array.from(map.values()),
+                  ...(statusCounts
+                    ? {
+                        blogStatusCountsBySite: {
+                          ...state.blogStatusCountsBySite,
+                          [site.id]: statusCounts,
+                        },
+                      }
+                    : {}),
+                };
               });
-            }
-          } else {
-            for (const site of missingSites) {
-              const res = await apiClient.getBlogs({ websiteId: site.id, limit: 100 });
-              if (res && Array.isArray(res.data)) {
-                set((state) => {
-                  const map = new Map<string, Blog>();
-                  state.blogs.forEach((b) => map.set(b.id, b));
-                  res.data.forEach((b: Blog) => map.set(b.id, b));
-                  return { blogs: Array.from(map.values()) };
-                });
-              }
             }
           }
         } catch {
@@ -815,6 +898,7 @@ export const useBlogStore = create<BlogState>()(
         // Instant optimistic update (0ms UI latency)
         set((state) => ({
           blogs: state.blogs.filter((b) => b.id !== id),
+          blogStatusCountsBySite: {},
           notification: { message: `Deleted: ${target?.translations?.en?.title || id}`, type: 'info' },
         }));
 
@@ -837,6 +921,7 @@ export const useBlogStore = create<BlogState>()(
         // Instant optimistic update (0ms UI latency)
         set((state) => ({
           blogs: state.blogs.filter((b) => !idSet.has(b.id)),
+          blogStatusCountsBySite: {},
           notification: {
             message: `Deleted ${ids.length} article${ids.length > 1 ? 's' : ''}`,
             type: 'info',

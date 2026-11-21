@@ -33,6 +33,25 @@ export interface WebhookEndpoint {
   createdAt: string;
 }
 
+export interface BlogStatusCounts {
+  All: number;
+  Published: number;
+  'Under Review': number;
+  Approved: number;
+  Draft: number;
+  Scheduled: number;
+  Archived: number;
+}
+
+export interface BlogListResponse {
+  data: Blog[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages?: number;
+  statusCounts?: BlogStatusCounts;
+}
+
 export interface WebhookTestResult {
   success: boolean;
   statusCode: number;
@@ -619,11 +638,11 @@ class ApiClient {
 
   async getBlogs(params?: {
     websiteId?: string;
-    status?: BlogStatus;
+    status?: BlogStatus | string;
     search?: string;
     page?: number;
     limit?: number;
-  }): Promise<{ data: Blog[]; total: number; page: number; limit: number }> {
+  }): Promise<BlogListResponse> {
     const query = new URLSearchParams();
     if (params?.websiteId && params.websiteId !== 'all') query.append('websiteId', params.websiteId);
     if (params?.status) query.append('status', params.status);

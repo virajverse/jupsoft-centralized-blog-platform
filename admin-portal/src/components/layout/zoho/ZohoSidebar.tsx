@@ -34,6 +34,7 @@ export const ZohoSidebar: React.FC = () => {
   const [navigatingTo, setNavigatingTo] = useState<string | null>(null);
   const { 
     blogs, 
+    blogStatusCountsBySite,
     activeWebsiteId, 
     setActiveWebsite, 
     activeRole, 
@@ -45,6 +46,7 @@ export const ZohoSidebar: React.FC = () => {
   } = useBlogStore(
     useShallow((s) => ({
       blogs: s.blogs,
+      blogStatusCountsBySite: s.blogStatusCountsBySite,
       activeWebsiteId: s.activeWebsiteId,
       setActiveWebsite: s.setActiveWebsite,
       activeRole: s.activeRole,
@@ -83,10 +85,11 @@ export const ZohoSidebar: React.FC = () => {
   const isSuperAdmin = isGlobalScopeRole(activeRole);
   const isAllSites = activeWebsiteId === 'all';
   const displayedBlogs = isAllSites ? blogs : blogs.filter((b) => b.websiteId === activeWebsiteId);
-  const underReviewCount = displayedBlogs.filter((b) => b.status === 'Under Review').length;
-  const publishedCount = displayedBlogs.filter((b) => b.status === 'Published').length;
-  const draftCount = displayedBlogs.filter((b) => b.status === 'Draft').length;
-  const scheduledCount = displayedBlogs.filter((b) => b.status === 'Scheduled').length;
+  const serverCounts = blogStatusCountsBySite[activeWebsiteId];
+  const underReviewCount = serverCounts ? serverCounts['Under Review'] : displayedBlogs.filter((b) => b.status === 'Under Review').length;
+  const publishedCount = serverCounts ? serverCounts.Published : displayedBlogs.filter((b) => b.status === 'Published').length;
+  const draftCount = serverCounts ? serverCounts.Draft : displayedBlogs.filter((b) => b.status === 'Draft').length;
+  const scheduledCount = serverCounts ? serverCounts.Scheduled : displayedBlogs.filter((b) => b.status === 'Scheduled').length;
 
   const siteQuery = `?site=${activeWebsiteId}`;
   const tabParam = searchParams.get('tab');

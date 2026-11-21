@@ -217,6 +217,28 @@ describe('Pipeline Durability & High Availability', () => {
         }),
       );
     });
+
+    it('should return DB-wide statusCounts across paginated results without truncating at 100', async () => {
+      mockPrisma.blog.count.mockResolvedValue(147);
+      mockPrisma.blog.findMany.mockResolvedValue([]);
+      mockPrisma.blog.groupBy = jest.fn().mockResolvedValue([
+        { status: 'Published', _count: { id: 120 } },
+        { status: 'Draft', _count: { id: 20 } },
+        { status: 'Under Review', _count: { id: 7 } },
+      ]);
+
+      const res = await blogsService.findAll({ page: 2, limit: 50 });
+
+      expect(res.total).toBe(147);
+      expect(res.page).toBe(2);
+      expect(res.totalPages).toBe(3);
+      expect(res.statusCounts).toMatchObject({
+        All: 147,
+        Published: 120,
+        Draft: 20,
+        'Under Review': 7,
+      });
+    });
   });
 
   // ═══════════════════════════════════════════════════════════════════════════

@@ -33,7 +33,9 @@ export class BlogsService {
     caller?: AuthenticatedUser,
   ) {
     const { websiteId, status, search, authorId, page = 1, limit = 20 } = params;
-    const skip = (page - 1) * limit;
+    const safePage = Math.max(1, Number(page) || 1);
+    const safeLimit = Math.max(1, Math.min(Number(limit) || 20, 200));
+    const skip = (safePage - 1) * safeLimit;
 
     const where: any = {};
 
@@ -76,16 +78,18 @@ export class BlogsService {
     }
 
     const userScope = caller && !this.isGlobalAdmin(caller) ? `user:${caller.id}` : 'global';
-    const cacheKey = `admin:blogs:${userScope}:${websiteId || 'all'}:${status || 'all'}:${page}:${limit}:${search || ''}`;
+    const cacheKey = `admin:blogs:v2:${userScope}:${websiteId || 'all'}:${status || 'all'}:${safePage}:${safeLimit}:${search || ''}`;
     const cached = await this.redis.get<any>(cacheKey);
     if (cached) return cached;
 
-    const [total, blogs] = await Promise.all([
+    const { status: _ignoredStatus, ...statusWhere } = where;
+
+    const [total, blogs, groupByRows] = await Promise.all([
       this.prisma.blog.count({ where }),
       this.prisma.blog.findMany({
         where,
         skip,
-        take: limit,
+        take: safeLimit,
         orderBy: [
           { publishDate: { sort: 'desc', nulls: 'last' } },
           { createdAt: 'desc' },
@@ -119,6 +123,13 @@ export class BlogsService {
           workflowLogs: { orderBy: { timestamp: 'desc' }, take: 5 },
         },
       }),
+      typeof (this.prisma.blog as any).groupBy === 'function'
+        ? (this.prisma.blog as any).groupBy({
+            by: ['status'],
+            where: statusWhere,
+            _count: { id: true },
+          })
+        : Promise.resolve(null),
     ]);
 
     // Format response matching frontend Blog interface
@@ -199,11 +210,32 @@ export class BlogsService {
     };
   });
 
+    let statusCounts: Record<string, number> | undefined;
+    if (Array.isArray(groupByRows)) {
+      statusCounts = {
+        All: 0,
+        Published: 0,
+        'Under Review': 0,
+        Approved: 0,
+        Draft: 0,
+        Scheduled: 0,
+        Archived: 0,
+      };
+      for (const row of groupByRows) {
+        const countVal = Number(row?._count?.id || 0);
+        if (row?.status) {
+          statusCounts[row.status] = (statusCounts[row.status] || 0) + countVal;
+        }
+        statusCounts.All += countVal;
+      }
+    }
+
     const result = {
       total,
-      page,
-      limit,
-      totalPages: Math.ceil(total / limit),
+      page: safePage,
+      limit: safeLimit,
+      totalPages: Math.ceil(total / safeLimit),
+      ...(statusCounts ? { statusCounts } : {}),
       data: formatted,
     };
 
