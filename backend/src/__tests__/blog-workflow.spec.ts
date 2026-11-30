@@ -352,9 +352,11 @@ describe('BlogsService - CRUD', () => {
     );
   });
 
-  // ── 7.14: Create blog - Slug collision guard ────────────────────────────
-  it('should throw ConflictException if slug already exists on website during create()', async () => {
-    mockPrisma.blogTranslation.findFirst.mockResolvedValueOnce({ id: 'existing-trans-id' });
+  // ── 7.14: Create blog - Slug collision auto-suffixing ───────────────────
+  it('should auto-suffix slug if slug already exists on website during create()', async () => {
+    mockPrisma.blogTranslation.findFirst
+      .mockResolvedValueOnce({ id: 'existing-trans-id' }) // collision on duplicate-slug
+      .mockResolvedValueOnce(null); // duplicate-slug-1 is free
 
     const admin = makeUser(['Super Admin']);
     const dto = {
@@ -362,9 +364,26 @@ describe('BlogsService - CRUD', () => {
       translations: [{ lang: 'en', title: 'Colliding', slug: 'duplicate-slug', content: '<p>Hi</p>' }],
     };
 
-    await expect(service.create(dto as any, admin, '127.0.0.1')).rejects.toThrow(
-      'already exists for language "en" on this website.',
-    );
+    const res = await service.create(dto as any, admin, '127.0.0.1');
+    expect(res).toBeDefined();
+    expect(dto.translations[0].slug).toBe('duplicate-slug-1');
+  });
+
+  it('should cascade auto-suffixing to slug-2 if slug-1 is also already taken', async () => {
+    mockPrisma.blogTranslation.findFirst
+      .mockResolvedValueOnce({ id: 'existing-trans-0' }) // collision on duplicate-slug
+      .mockResolvedValueOnce({ id: 'existing-trans-1' }) // collision on duplicate-slug-1
+      .mockResolvedValueOnce(null); // duplicate-slug-2 is free
+
+    const admin = makeUser(['Super Admin']);
+    const dto = {
+      websiteId: 'site-1',
+      translations: [{ lang: 'en', title: 'Colliding Again', slug: 'duplicate-slug', content: '<p>Hi</p>' }],
+    };
+
+    const res = await service.create(dto as any, admin, '127.0.0.1');
+    expect(res).toBeDefined();
+    expect(dto.translations[0].slug).toBe('duplicate-slug-2');
   });
 });
 

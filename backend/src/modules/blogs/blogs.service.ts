@@ -270,6 +270,56 @@ export class BlogsService {
     }
   }
 
+  /**
+   * Generates a guaranteed-unique slug within a website tenant by auto-suffixing (-1, -2, etc.)
+   * when collisions occur. Follows WordPress / Ghost CMS auto-increment standard.
+   */
+  private async generateUniqueSlug(
+    websiteId: string,
+    lang: string,
+    baseSlug: string,
+    excludeBlogId?: string,
+  ): Promise<string> {
+    const cleanBase = (baseSlug || '').trim().replace(/^\/+|\/+$/g, '');
+    if (!cleanBase) return cleanBase;
+
+    const existing = await this.prisma.blogTranslation.findFirst({
+      where: {
+        slug: cleanBase,
+        lang,
+        blog: { websiteId },
+        ...(excludeBlogId ? { blogId: { not: excludeBlogId } } : {}),
+      },
+      select: { id: true },
+    });
+
+    if (!existing) {
+      return cleanBase;
+    }
+
+    const match = cleanBase.match(/^(.*?)-(\d+)$/);
+    const root = match ? match[1] : cleanBase;
+    let counter = match ? parseInt(match[2], 10) + 1 : 1;
+
+    while (true) {
+      const candidateSlug = `${root}-${counter}`;
+      const found = await this.prisma.blogTranslation.findFirst({
+        where: {
+          slug: candidateSlug,
+          lang,
+          blog: { websiteId },
+          ...(excludeBlogId ? { blogId: { not: excludeBlogId } } : {}),
+        },
+        select: { id: true },
+      });
+
+      if (!found) {
+        return candidateSlug;
+      }
+      counter++;
+    }
+  }
+
   async findOne(id: string, caller?: AuthenticatedUser) {
     const cacheKey = `admin:blogs:detail:${id}`;
     const cached = await this.redis.get<any>(cacheKey);
@@ -402,23 +452,11 @@ export class BlogsService {
       }
     }
 
-    // Slug uniqueness guard: prevent URL collision within the same website tenant
+    // Slug uniqueness guard: prevent URL collision within the same website tenant by auto-suffixing
     if (dto.translations && dto.translations.length > 0) {
       for (const t of dto.translations) {
-        const cleanSlug = (t.slug || '').trim().replace(/^\/+|\/+$/g, '');
-        if (!cleanSlug) continue;
-        const existingSlug = await this.prisma.blogTranslation.findFirst({
-          where: {
-            slug: cleanSlug,
-            lang: t.lang,
-            blog: { websiteId: dto.websiteId },
-          },
-        });
-        if (existingSlug) {
-          throw new ConflictException(
-            `A blog with the slug "${cleanSlug}" already exists for language "${t.lang}" on this website.`,
-          );
-        }
+        if (!t.slug) continue;
+        t.slug = await this.generateUniqueSlug(dto.websiteId, t.lang, t.slug);
       }
     }
 
@@ -645,24 +683,11 @@ export class BlogsService {
       }
     }
 
-    // Slug uniqueness check: prevent collisions within same website tenant
+    // Slug uniqueness check: prevent collisions within same website tenant by auto-suffixing
     if (dto.translations && dto.translations.length > 0) {
       for (const updatedTrans of dto.translations) {
-        const cleanSlug = (updatedTrans.slug || '').trim().replace(/^\/+|\/+$/g, '');
-        if (!cleanSlug) continue;
-        const collision = await this.prisma.blogTranslation.findFirst({
-          where: {
-            slug: cleanSlug,
-            lang: updatedTrans.lang,
-            blogId: { not: id },
-            blog: { websiteId: targetWebsiteId },
-          },
-        });
-        if (collision) {
-          throw new ConflictException(
-            `A blog with the slug "${cleanSlug}" already exists for language "${updatedTrans.lang}" on this website.`,
-          );
-        }
+        if (!updatedTrans.slug) continue;
+        updatedTrans.slug = await this.generateUniqueSlug(targetWebsiteId, updatedTrans.lang, updatedTrans.slug, id);
       }
     }
 
