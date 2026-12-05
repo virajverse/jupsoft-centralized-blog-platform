@@ -76,6 +76,22 @@ export class PublicV1Service {
     return url;
   }
 
+  /**
+   * Builds a normalized public article URL for canonical/hreflang tags.
+   * Strips duplicate protocol prefixes and respects tenant-specific route prefixes (e.g. PopWave /article/).
+   */
+  private buildPublicArticleUrl(website: { id?: string; domain?: string } | undefined, slug?: string): string {
+    const cleanDomain = (website?.domain || '')
+      .trim()
+      .replace(/^https?:\/\//i, '')
+      .replace(/\/+$/, '');
+    const cleanSlug = (slug || '').trim().replace(/^\/+/, '');
+    const prefix = website?.id === 'site-popwave' || cleanDomain.toLowerCase().includes('popwave.in')
+      ? 'article'
+      : 'blog';
+    return cleanDomain ? `https://${cleanDomain}/${prefix}/${cleanSlug}` : `/${prefix}/${cleanSlug}`;
+  }
+
   cleanAuthorName(name?: string | null): string {
     if (!name) return 'Staff Writer';
     const cleaned = name.replace(/\s*\([^)]*(?:admin|editor|author|superadmin|user)[^)]*\)/gi, '').trim();
@@ -202,7 +218,7 @@ export class PublicV1Service {
               canonicalUrl: true,
             },
           },
-          website: { select: { domain: true, name: true } },
+          website: { select: { id: true, domain: true, name: true } },
           author: { select: { id: true, name: true, avatar: true, bio: true, linkedinUrl: true, twitterUrl: true } },
           blogCategories: {
             include: {
@@ -247,7 +263,7 @@ export class PublicV1Service {
         seo: {
           metaTitle: tr?.metaTitle || tr?.title,
           metaDescription: tr?.metaDescription || tr?.excerpt,
-          canonicalUrl: tr?.canonicalUrl || `https://${b.website.domain}/blog/${tr?.slug}`,
+          canonicalUrl: tr?.canonicalUrl || this.buildPublicArticleUrl(b.website, tr?.slug || b.id),
         },
       };
     });
@@ -335,7 +351,7 @@ export class PublicV1Service {
           metaKeywords: translation.metaKeywords,
           canonicalUrl:
             translation.canonicalUrl ||
-            `https://${b.website?.domain || ''}/blog/${translation.slug}`,
+            this.buildPublicArticleUrl(b.website, translation.slug),
           focusKeyword: translation.focusKeyword,
           robots: translation.robots || 'index, follow',
           schemaType: translation.schemaType || 'BlogPosting',
@@ -349,7 +365,7 @@ export class PublicV1Service {
           // TRD §11: "The API also exposes canonical and hreflang data so consuming sites can emit correct <head> tags"
           hreflang: (b.translations || []).map((t: any) => ({
             lang: t.lang,
-            href: `https://${b.website?.domain || ''}/blog/${t.slug}?lang=${t.lang}`,
+            href: `${this.buildPublicArticleUrl(b.website, t.slug)}?lang=${t.lang}`,
           })),
         },
         // TRD §11: Schema.org JSON-LD for consuming sites (Dynamic per-blog schema support)

@@ -171,19 +171,25 @@ export const BlogList: React.FC<BlogListProps> = ({
     loadServerPage();
   }, [currentScopeKey, loadServerPage]);
 
-  // Search input state with adjust-during-render pattern
+  // Search input state: sync external URL changes without clobbering in-flight typing
   const [searchVal, setSearchVal] = useState<string>(queryParam);
-  const [prevQueryParam, setPrevQueryParam] = useState<string>(queryParam);
+  const lastPushedQueryRef = useRef<string | null>(null);
 
-  if (prevQueryParam !== queryParam) {
-    setPrevQueryParam(queryParam);
+  useEffect(() => {
+    if (lastPushedQueryRef.current !== null && queryParam === lastPushedQueryRef.current) {
+      lastPushedQueryRef.current = null;
+      return;
+    }
+    lastPushedQueryRef.current = null;
     setSearchVal(queryParam);
-  }
+  }, [queryParam]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      if (searchVal.trim() !== queryParam.trim()) {
-        setParams({ q: searchVal.trim() || null, page: null });
+      const nextQ = searchVal.trim();
+      if (nextQ !== queryParam.trim()) {
+        lastPushedQueryRef.current = nextQ;
+        setParams({ q: nextQ || null, page: null });
       }
     }, 280);
     return () => clearTimeout(timer);
@@ -300,6 +306,7 @@ export const BlogList: React.FC<BlogListProps> = ({
       handleTenantChange={handleTenantChange}
       handleSearchChange={(val) => setSearchVal(val)}
       clearSearch={() => {
+        lastPushedQueryRef.current = '';
         setSearchVal('');
         setParams({ q: null, page: null });
       }}
