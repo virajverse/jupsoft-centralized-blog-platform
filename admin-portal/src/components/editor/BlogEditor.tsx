@@ -2018,7 +2018,7 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ blogId }) => {
         sessionStorage.removeItem('blogary_is_editing');
       } catch {}
       showNotification(status === 'Published' ? 'Blog published successfully!' : 'Blog saved successfully!', 'success');
-      router.push(`/blogs?site=${targetSiteId}`);
+      router.push(resolveReturnBlogsUrl(targetSiteId));
     } catch (err: unknown) {
       console.warn('saveBlog error:', err);
       showNotification(err instanceof Error ? err.message : 'Error saving blog to database.', 'warning');
@@ -2026,6 +2026,32 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ blogId }) => {
       setIsSaving(false);
     }
   };
+
+  const resolveReturnBlogsUrl = useCallback((fallbackSiteId: string) => {
+    const defaultUrl = `/blogs?site=${fallbackSiteId}`;
+    try {
+      const savedQs = sessionStorage.getItem('blogary_blogs_list_query');
+      if (!savedQs) return defaultUrl;
+      const params = new URLSearchParams(savedQs.startsWith('?') ? savedQs.slice(1) : savedQs);
+      const savedSite = params.get('site');
+      if (savedSite && savedSite !== 'all' && fallbackSiteId && savedSite !== fallbackSiteId) {
+        return defaultUrl;
+      }
+      if (!savedSite && fallbackSiteId) {
+        params.set('site', fallbackSiteId);
+      }
+      const nextQs = params.toString();
+      return nextQs ? `/blogs?${nextQs}` : defaultUrl;
+    } catch {
+      return defaultUrl;
+    }
+  }, []);
+
+  const [exitBlogsHref, setExitBlogsHref] = useState<string>(() => `/blogs?site=${selectedWebsiteId}`);
+
+  useEffect(() => {
+    setExitBlogsHref(resolveReturnBlogsUrl(selectedWebsiteId));
+  }, [selectedWebsiteId, resolveReturnBlogsUrl]);
 
   const isRTL = currentLang === 'ar';
 
@@ -2041,7 +2067,7 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ blogId }) => {
         {/* Left: Back to blogs & website scope */}
         <div className="flex items-center gap-2 min-w-0 shrink">
           <Link
-            href={`/blogs?site=${selectedWebsiteId}`}
+            href={exitBlogsHref}
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0 cursor-pointer"
             title="Exit editor and return to blogs list"
           >

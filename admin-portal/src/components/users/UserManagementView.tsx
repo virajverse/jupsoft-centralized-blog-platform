@@ -526,19 +526,26 @@ _Please log in and update your password on your first sign-in._`;
   };
 
   const [isSendingEmail, setIsSendingEmail] = useState(false);
+  const [emailDispatchStatus, setEmailDispatchStatus] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const handleShareEmail = async (user: UserAccount, site?: Website, password?: string) => {
     setIsSendingEmail(true);
+    setEmailDispatchStatus(null);
     try {
       const activePwd = password || user.tempPassword;
       const res = await sendUserCredentials(user.id, activePwd, user.email);
       if (res.success) {
-        showNotification(`Account credentials successfully dispatched via AWS SES to ${user.email}`, 'success');
+        const msg = `Account credentials successfully dispatched via AWS SES to ${user.email}`;
+        setEmailDispatchStatus({ type: 'success', message: msg });
+        showNotification(msg, 'success');
       } else {
-        showNotification(res.message || 'Failed to dispatch email via AWS SES', 'warning');
+        const msg = res.message || 'Failed to dispatch email via AWS SES';
+        setEmailDispatchStatus({ type: 'error', message: msg });
+        showNotification(msg, 'warning');
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to send credentials email via AWS SES';
+      setEmailDispatchStatus({ type: 'error', message: msg });
       showNotification(msg, 'error');
     } finally {
       setIsSendingEmail(false);
@@ -2906,6 +2913,22 @@ _Please log in and update your password on your first sign-in._`;
 
             {/* Share Actions */}
             <div className="space-y-2 pt-1">
+              {emailDispatchStatus && (
+                <div
+                  className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium border ${
+                    emailDispatchStatus.type === 'success'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300'
+                  }`}
+                >
+                  {emailDispatchStatus.type === 'success' ? (
+                    <Check className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <XCircle className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>{emailDispatchStatus.message}</span>
+                </div>
+              )}
               <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
                 Quick Dispatch Options:
               </div>
@@ -2967,7 +2990,10 @@ _Please log in and update your password on your first sign-in._`;
             <div className="flex justify-end pt-2 border-t border-slate-100 dark:border-slate-800">
               <button
                 type="button"
-                onClick={() => setShareModalData(null)}
+                onClick={() => {
+                  setEmailDispatchStatus(null);
+                  setShareModalData(null);
+                }}
                 className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white dark:bg-white dark:text-slate-900 dark:hover:bg-slate-100 font-semibold text-xs cursor-pointer shadow-xs"
               >
                 Done &amp; Close

@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import { JupsoftDashboardLayout } from './jupsoft/JupsoftDashboardLayout';
+import { GlobalNotificationToast } from './GlobalNotificationToast';
 
 const AdminGuideModal = dynamic(
   () => import('../guide/AdminGuideModal').then((m) => m.AdminGuideModal),
@@ -31,6 +32,7 @@ export const DashboardLayoutSwitcher: React.FC<{ children: React.ReactNode }> = 
       <div className="h-screen w-screen overflow-hidden bg-white dark:bg-[#070b14] font-sans antialiased text-slate-900 dark:text-slate-100">
         <AdminGuideModal />
         <FloatingChatWidget />
+        <GlobalNotificationToast />
         {children}
       </div>
     );
@@ -55,6 +57,7 @@ export const DashboardLayoutSwitcher: React.FC<{ children: React.ReactNode }> = 
     <>
       <AdminGuideModal />
       <FloatingChatWidget />
+      <GlobalNotificationToast />
       <JupsoftDashboardLayout>{children}</JupsoftDashboardLayout>
     </>
   );

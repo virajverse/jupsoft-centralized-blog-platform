@@ -171,6 +171,14 @@ export const BlogList: React.FC<BlogListProps> = ({
     loadServerPage();
   }, [currentScopeKey, loadServerPage]);
 
+  // Persist current list query (page, limit, status, q, tenant, site) so exiting/saving from Editor restores it
+  useEffect(() => {
+    try {
+      const qs = searchParams.toString();
+      sessionStorage.setItem('blogary_blogs_list_query', qs ? `?${qs}` : '');
+    } catch {}
+  }, [searchParams]);
+
   // Search input state: sync external URL changes without clobbering in-flight typing
   const [searchVal, setSearchVal] = useState<string>(queryParam);
   const lastPushedQueryRef = useRef<string | null>(null);

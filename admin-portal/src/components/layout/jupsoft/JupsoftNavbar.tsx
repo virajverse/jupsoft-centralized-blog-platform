@@ -21,7 +21,6 @@ import {
   ArrowRightLeft,
   CheckCircle2,
   AlertCircle,
-  Info,
   Layers,
   HelpCircle,
   Tags,
@@ -46,8 +45,6 @@ export const JupsoftNavbar: React.FC = () => {
     activeWebsiteId, 
     setActiveWebsite, 
     activeRole, 
-    notification,
-    clearNotification,
     toggleSidebar,
     currentUser,
     logout,
@@ -59,8 +56,6 @@ export const JupsoftNavbar: React.FC = () => {
       activeWebsiteId: s.activeWebsiteId,
       setActiveWebsite: s.setActiveWebsite,
       activeRole: s.activeRole,
-      notification: s.notification,
-      clearNotification: s.clearNotification,
       toggleSidebar: s.toggleSidebar,
       currentUser: s.currentUser,
       logout: s.logout,
@@ -224,13 +219,6 @@ export const JupsoftNavbar: React.FC = () => {
   const visibleWebsites = isSuperAdmin
     ? websites
     : (userAssignedWebsites.length > 0 ? userAssignedWebsites : (activeSite ? [activeSite] : []));
-
-  useEffect(() => {
-    if (notification) {
-      const t = setTimeout(() => clearNotification(), 4000);
-      return () => clearTimeout(t);
-    }
-  }, [notification, clearNotification]);
 
   const siteQuery = `?site=${activeWebsiteId}`;
 
@@ -727,24 +715,6 @@ export const JupsoftNavbar: React.FC = () => {
         </div>
       </div>
 
-      {/* Floating Notification Toast */}
-      {notification && (
-        <div className="fixed bottom-20 right-5 z-50 flex items-center gap-2 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-800 dark:text-slate-200 shadow-xl animate-in fade-in slide-in-from-bottom-2 duration-150">
-          {notification.type === 'success' ? (
-            <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
-          ) : notification.type === 'error' ? (
-            <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />
-          ) : notification.type === 'warning' ? (
-            <AlertCircle className="w-4 h-4 text-amber-500 shrink-0" />
-          ) : (
-            <Info className="w-4 h-4 text-blue-500 shrink-0" />
-          )}
-          <span>{notification.message}</span>
-          <button type="button" onClick={clearNotification} className="ml-2 text-slate-400 hover:text-slate-600">
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
     </header>
   );
 };
