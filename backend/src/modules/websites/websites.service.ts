@@ -88,14 +88,24 @@ export class WebsitesService implements OnModuleInit {
     return result;
   }
 
+  /**
+   * Strips any protocol (including malformed/double prefixes like https://https:// or https//),
+   * paths, query strings, hashes, and trailing slashes so only the bare hostname is persisted.
+   */
+  private normalizeDomain(rawDomain: string): string {
+    let cleaned = (rawDomain || '').trim().toLowerCase();
+    while (/^(?:https?:\/\/|https?\/\/)/i.test(cleaned)) {
+      cleaned = cleaned.replace(/^(?:https?:\/\/|https?\/\/)/i, '');
+    }
+    cleaned = cleaned.split(/[/?#]/)[0].replace(/\/+$/, '').trim();
+    return cleaned;
+  }
+
   async create(dto: CreateWebsiteDto, user?: any, ipAddress?: string) {
-    const cleanDomain = dto.domain
-      .trim()
-      .toLowerCase()
-      .replace(/^https?:\/\//, '')
-      .replace(/\/+$/, '')
-      .split('/')[0]
-      .trim();
+    const cleanDomain = this.normalizeDomain(dto.domain);
+    if (!cleanDomain) {
+      throw new BadRequestException('Please provide a valid domain name (e.g. example.com)');
+    }
 
     const existing = await this.prisma.website.findFirst({
       where: {
@@ -205,8 +215,24 @@ export class WebsitesService implements OnModuleInit {
   async update(id: string, dto: UpdateWebsiteDto) {
     await this.findOne(id);
 
-    if (dto.revalidateWebhookUrl) {
-      const raw = dto.revalidateWebhookUrl.trim();
+    const updateData: UpdateWebsiteDto = { ...dto };
+    if (dto.domain !== undefined) {
+      const cleanDomain = this.normalizeDomain(dto.domain);
+      if (!cleanDomain) {
+        throw new BadRequestException('Please provide a valid domain name (e.g. example.com)');
+      }
+      const conflict = await this.prisma.website.findFirst({
+        where: { domain: cleanDomain, id: { not: id } },
+        select: { id: true },
+      });
+      if (conflict) {
+        throw new ConflictException(`A website with domain "${cleanDomain}" already exists`);
+      }
+      updateData.domain = cleanDomain;
+    }
+
+    if (updateData.revalidateWebhookUrl) {
+      const raw = updateData.revalidateWebhookUrl.trim();
       const isJson = raw.startsWith('[');
       const isUrlList = raw.split(/[\n,;]+/).every((u) => {
         const t = u.trim();
@@ -219,7 +245,7 @@ export class WebsitesService implements OnModuleInit {
 
     const updated = await this.prisma.website.update({
       where: { id },
-      data: dto,
+      data: updateData,
     });
 
     await this.redis.del('admin:websites:all');
