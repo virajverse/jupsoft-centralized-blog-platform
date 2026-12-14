@@ -1383,8 +1383,12 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ blogId }) => {
 
   function slugify(text: string) {
     return text
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
       .toLowerCase()
       .trim()
+      .replace(/[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g, '-')
+      .replace(/[\/\\|]+/g, '-')
       .replace(/[^\w\s-]/g, '')
       .replace(/[\s_-]+/g, '-')
       .replace(/^-+|-+$/g, '');
