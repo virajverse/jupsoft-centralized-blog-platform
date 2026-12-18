@@ -10,7 +10,7 @@
  *   - "Aggregate: viewCount, uniqueVisitors, avgReadPercent, topReferrers"
  */
 
-import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, ForbiddenException } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisProvider } from '../../common/providers/redis.provider';
@@ -251,7 +251,24 @@ export class AnalyticsService implements OnModuleDestroy {
   /**
    * TRD §14: Per-blog analytics detail
    */
-  async getBlogAnalytics(blogId: string, days = 30) {
+  async getBlogAnalytics(blogId: string, days = 30, user?: any) {
+    if (user) {
+      const isGlobal =
+        user.roles?.includes('Super Admin') ||
+        user.roleAssignments?.some((ra: any) => ra.isGlobal && ra.role === 'Website Admin');
+      if (!isGlobal) {
+        const blog = await this.prisma.blog.findUnique({
+          where: { id: blogId },
+          select: { websiteId: true },
+        });
+        if (blog) {
+          const allowed = (user.roleAssignments || []).filter((ra: any) => ra.websiteId).map((ra: any) => ra.websiteId);
+          if (!allowed.includes(blog.websiteId)) {
+            throw new ForbiddenException(`Access denied: you do not have permission for blog "${blogId}".`);
+          }
+        }
+      }
+    }
     const cacheKey = `admin:analytics:blog:${blogId}:${days}`;
     const cached = await this.redis.get<any>(cacheKey);
     if (cached) {

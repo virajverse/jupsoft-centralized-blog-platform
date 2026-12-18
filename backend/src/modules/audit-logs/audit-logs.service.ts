@@ -13,14 +13,15 @@ export class AuditLogsService {
     const { websiteId, event, page, limit = 50 } = params;
     const isPaginated = page !== undefined && page > 0;
 
-    const cacheKey = isPaginated
-      ? `admin:audit:${websiteId || 'all'}:p${page}:l${limit}:${event || 'all'}`
-      : `admin:audit:${websiteId || 'all'}:${limit}:${event || 'all'}`;
-    const cached = await this.redis.get<any>(cacheKey);
-    if (cached) return cached;
-
     const where: any = {};
     const isSuperAdmin = user?.roles?.includes('Super Admin');
+    const userScope = isSuperAdmin ? 'super' : `user:${user?.id || 'anon'}`;
+
+    const cacheKey = isPaginated
+      ? `admin:audit:${userScope}:${websiteId || 'all'}:p${page}:l${limit}:${event || 'all'}`
+      : `admin:audit:${userScope}:${websiteId || 'all'}:${limit}:${event || 'all'}`;
+    const cached = await this.redis.get<any>(cacheKey);
+    if (cached) return cached;
 
     if (!isSuperAdmin && user?.roleAssignments && user.roleAssignments.length > 0) {
       const allowedWebsites = user.roleAssignments.map((ra: any) => ra.websiteId);

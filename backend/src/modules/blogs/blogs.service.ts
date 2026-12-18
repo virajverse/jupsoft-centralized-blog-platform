@@ -786,6 +786,7 @@ export class BlogsService {
         blogUpdateData.authorAvatar = resolvedAvatar;
       }
       if (dto.websiteId && dto.websiteId !== existing.websiteId) {
+        this.assertBlogOwnership({ id, websiteId: dto.websiteId }, user);
         const targetSite = await tx.website.findUnique({ where: { id: dto.websiteId } });
         if (!targetSite) {
           this.logger.warn(`Ignoring invalid websiteId "${dto.websiteId}" for blog "${id}" - site does not exist.`);

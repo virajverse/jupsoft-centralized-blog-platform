@@ -15,7 +15,7 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
-import { SkipThrottle } from '@nestjs/throttler';
+import { Throttle } from '@nestjs/throttler';
 import { AnalyticsService } from './analytics.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -57,7 +57,7 @@ class TrackDto {
 // ─── Public Track Endpoint ────────────────────────────────────────────────────
 
 @ApiTags('Public / Analytics')
-@SkipThrottle() // TRD §14: tracking must never be blocked by rate limiting
+@Throttle({ global: { limit: 120, ttl: 60000 } })
 @Controller('v1/track')
 export class PublicAnalyticsController {
   constructor(private readonly analyticsService: AnalyticsService) {}
@@ -115,8 +115,9 @@ export class AdminAnalyticsController {
   async getBlogAnalytics(
     @Param('id') blogId: string,
     @Query('days') days?: string,
+    @CurrentUser() user?: AuthenticatedUser,
   ) {
-    return this.analyticsService.getBlogAnalytics(blogId, days ? parseInt(days, 10) : 30);
+    return this.analyticsService.getBlogAnalytics(blogId, days ? parseInt(days, 10) : 30, user);
   }
 
   @Post('heartbeat')

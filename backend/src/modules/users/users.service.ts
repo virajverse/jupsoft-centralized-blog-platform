@@ -13,6 +13,7 @@ import { RedisProvider } from '../../common/providers/redis.provider';
 import { EmailService } from '../email/email.service';
 import { InviteUserDto, UpdateUserRoleDto } from './dto/user.dto';
 import * as bcrypt from 'bcrypt';
+import * as crypto from 'crypto';
 import { SupabaseSyncService } from '../supabase-sync/supabase-sync.service';
 
 @Injectable()
@@ -111,7 +112,7 @@ export class UsersService {
     }
 
     // Invited users get the provided password from SaaS portal or a strong generated fallback
-    const rawPassword = dto.password?.trim() || `Tmp${Math.random().toString(36).slice(2, 10)}!${Date.now().toString(36)}`;
+    const rawPassword = dto.password?.trim() || this.generateTempPassword();
     const defaultPasswordHash = await bcrypt.hash(rawPassword, 10);
 
     const isSuperAdminRole = dto.role === 'Super Admin';
@@ -432,11 +433,7 @@ export class UsersService {
       );
     }
 
-    const isSuperAdmin = updater?.roles?.includes('Super Admin');
-    const isTargetSuperAdmin = this.userHasSuperAdminRole(user);
-    if (isTargetSuperAdmin && !isSuperAdmin) {
-      throw new ForbiddenException('Only Super Admin can alter Super Admin account status');
-    }
+    this.assertCanManageUser(user, updater, 'alter status for');
 
     const updated = await this.prisma.user.update({
       where: { id: userId },
@@ -561,22 +558,9 @@ export class UsersService {
       throw new NotFoundException(`User "${userId}" not found`);
     }
 
-    const isSuperAdmin = requester?.roles?.includes('Super Admin');
-    if (!isSuperAdmin) {
-      const requesterSites = requester?.roleAssignments?.map((ra: any) => ra.websiteId) || [];
-      const userSites = user.roleAssignments.map((ra) => ra.websiteId || 'all');
-      const hasOverlap = userSites.some((s) => requesterSites.includes(s) || requesterSites.includes('all'));
-      if (!hasOverlap) {
-        throw new ForbiddenException('You do not have permission to reset credentials for this user');
-      }
-    }
+    this.assertCanManageUser(user, requester, 'reset credentials for');
 
-    // Generate strong 12-char temporary password
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$';
-    let rawPassword = 'Jup@';
-    for (let i = 0; i < 8; i++) {
-      rawPassword += chars.charAt(Math.floor(Math.random() * chars.length));
-    }
+    const rawPassword = this.generateTempPassword();
     const passwordHash = await bcrypt.hash(rawPassword, 10);
 
     await this.prisma.user.update({
@@ -673,15 +657,14 @@ export class UsersService {
       throw new NotFoundException(`User "${userId}" not found in database`);
     }
 
+    if (requester) {
+      this.assertCanManageUser(user, requester, 'send credentials to');
+    }
+
     let activePassword = explicitPassword?.trim();
 
-    // If no password provided, generate a fresh secure temporary password
     if (!activePassword) {
-      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$';
-      activePassword = 'Jup@';
-      for (let i = 0; i < 8; i++) {
-        activePassword += chars.charAt(Math.floor(Math.random() * chars.length));
-      }
+      activePassword = this.generateTempPassword();
     }
 
     const passwordHash = await bcrypt.hash(activePassword, 10);
@@ -814,10 +797,14 @@ export class UsersService {
   }
 
   async updateReportsTo(userId: string, reportsTo: string, updater: any, ipAddress: string) {
-    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { roleAssignments: true },
+    });
     if (!user) {
       throw new NotFoundException(`User with ID ${userId} not found`);
     }
+    this.assertCanManageUser(user, updater, 'update reporting line for');
 
     const updated = await this.prisma.user.update({
       where: { id: userId },
@@ -845,12 +832,83 @@ export class UsersService {
     };
   }
 
+  private generateTempPassword(): string {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$';
+    const bytes = crypto.randomBytes(10);
+    let out = 'Jup@';
+    for (let i = 0; i < 10; i++) {
+      out += chars.charAt(bytes[i] % chars.length);
+    }
+    return out;
+  }
+
+  private assertCanManageUser(targetUser: any, actor: any, action: string): void {
+    const isActorSuperAdmin =
+      Boolean(actor?.roles?.includes('Super Admin')) ||
+      Boolean(actor?.roleAssignments?.some((ra: any) => ra.role === 'Super Admin'));
+
+    if (this.isRootSuperAdmin(targetUser) && !isActorSuperAdmin) {
+      throw new ForbiddenException(`Only Super Admin can ${action} Root Super Admin.`);
+    }
+
+    if (this.userHasSuperAdminRole(targetUser) && !isActorSuperAdmin) {
+      throw new ForbiddenException(`Only Super Admin can ${action} a Super Admin account.`);
+    }
+
+    if (isActorSuperAdmin) {
+      return;
+    }
+
+    const isActorGlobalWebsiteAdmin = Boolean(
+      actor?.roleAssignments?.some((ra: any) => ra.isGlobal && ra.role === 'Website Admin'),
+    );
+    if (isActorGlobalWebsiteAdmin) {
+      if (this.userHasSuperAdminRole(targetUser)) {
+        throw new ForbiddenException(`Only Super Admin can ${action} a Super Admin account.`);
+      }
+      return;
+    }
+
+    const actorAdminSites: string[] = (actor?.roleAssignments || [])
+      .filter((ra: any) => ra.role === 'Website Admin' && ra.websiteId)
+      .map((ra: any) => ra.websiteId);
+
+    if (actorAdminSites.length === 0) {
+      throw new ForbiddenException(`Only Super Admin or Website Admin can ${action} team accounts.`);
+    }
+
+    const targetIsGlobal = Boolean(
+      targetUser?.roleAssignments?.some((ra: any) => ra.isGlobal || ra.websiteId === 'all'),
+    );
+    if (targetIsGlobal) {
+      throw new ForbiddenException(`Only Super Admin can ${action} global staff accounts.`);
+    }
+
+    const targetSites: string[] = (targetUser?.roleAssignments || [])
+      .map((ra: any) => ra.websiteId)
+      .filter(Boolean);
+
+    const sharesManagedSite = targetSites.some((siteId: string) => actorAdminSites.includes(siteId));
+    if (!sharesManagedSite) {
+      throw new ForbiddenException(`You can only ${action} users assigned to your managed website.`);
+    }
+
+    // Prevent a Website Admin from resetting/suspending another Website Admin (unless acting on self)
+    if (targetUser?.id !== actor?.id) {
+      const targetIsWebsiteAdmin = Boolean(
+        targetUser?.roleAssignments?.some((ra: any) => ra.role === 'Website Admin'),
+      );
+      if (targetIsWebsiteAdmin) {
+        throw new ForbiddenException(`Website Admins cannot ${action} another Website Admin.`);
+      }
+    }
+  }
+
   private isRootSuperAdmin(user: { id?: string; email?: string; name?: string }): boolean {
     if (!user) return false;
     return (
       user.id === 'usr-superadmin' ||
-      user.email?.toLowerCase().trim() === 'superadmin@jupsoft.com' ||
-      (typeof user.name === 'string' && user.name.toLowerCase().includes('sachin'))
+      user.email?.toLowerCase().trim() === 'superadmin@jupsoft.com'
     );
   }
 

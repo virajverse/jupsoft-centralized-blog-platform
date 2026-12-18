@@ -414,9 +414,14 @@ export class PublicV1Service {
   async getBlogBySlug(slug: string, websiteId: string, lang = 'en', bypassCache = false, _hasExplicitLang = false) {
     // TRD §13: "checks Redis first (key: blog:{website}:{slug}:{lang})"
     const cacheKey = `blog:${websiteId}:${slug}:${lang}`;
+    const notFoundKey = `blog:404:${websiteId}:${slug}:${lang}`;
     if (!bypassCache) {
       const cached = await this.redis.get<unknown>(cacheKey);
       if (cached) return cached;
+      const isCached404 = await this.redis.get<string>(notFoundKey);
+      if (isCached404 === '1') {
+        throw new NotFoundException(`No published article found for slug "${slug}"`);
+      }
     }
 
     const blogIncludes = {
@@ -559,6 +564,7 @@ export class PublicV1Service {
         }
       }
 
+      await this.redis.set(notFoundKey, '1', 60).catch(() => {});
       throw new NotFoundException(`No published article found for slug "${slug}"`);
     }
 

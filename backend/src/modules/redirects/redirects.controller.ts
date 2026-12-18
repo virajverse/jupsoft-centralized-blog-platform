@@ -17,8 +17,8 @@ export class RedirectsController {
   @Get()
   @ApiOperation({ summary: 'List 301 permanent redirect rules filtered by tenant' })
   @ApiQuery({ name: 'websiteId', required: false })
-  async findAll(@Query('websiteId') websiteId?: string) {
-    return this.redirectsService.findAll(websiteId);
+  async findAll(@Query('websiteId') websiteId?: string, @CurrentUser() user?: any) {
+    return this.redirectsService.findAll(websiteId, user);
   }
 
   @Post()

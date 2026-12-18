@@ -91,6 +91,11 @@ export class PublicV1Controller {
     @Headers('x-event') xEvent?: string,
     @Query('website') queryWebsite?: string,
   ) {
+    if (req.authMethod === 'public_website') {
+      throw new ForbiddenException(
+        'Cache revalidation requires a valid tenant API key (x-api-key or Authorization: Bearer).',
+      );
+    }
     const payload = body || {};
     const event = payload.event || xEvent || 'test';
     const slug = payload.slug || 'all';
@@ -315,6 +320,7 @@ export class PublicV1Controller {
   @ApiOperation({ summary: 'Retrieve tenant website configuration & metadata directly from database' })
   async getWebsiteInfo(@Req() req: any) {
     const tenant = req.tenant;
+    const isPublicRead = req.authMethod === 'public_website';
     return {
       success: true,
       data: {
@@ -323,8 +329,12 @@ export class PublicV1Controller {
         domain: tenant.domain,
         logoUrl: tenant.logoUrl || '',
         status: tenant.status,
-        s3Prefix: tenant.s3Prefix,
-        revalidateWebhookUrl: tenant.revalidateWebhookUrl,
+        ...(isPublicRead
+          ? {}
+          : {
+              s3Prefix: tenant.s3Prefix,
+              revalidateWebhookUrl: tenant.revalidateWebhookUrl,
+            }),
         defaultLanguage: tenant.defaultLanguage || 'en',
       },
     };

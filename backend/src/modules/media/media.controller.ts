@@ -83,8 +83,8 @@ export class MediaController {
 
   @Post('presigned-url')
   @ApiOperation({ summary: 'Issue AWS S3 presigned PUT URL for client-side upload (TRD §10 Step 1)' })
-  async generatePresignedUrl(@Body() dto: PresignedUrlRequestDto) {
-    return this.mediaService.generatePresignedUrl(dto);
+  async generatePresignedUrl(@Body() dto: PresignedUrlRequestDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.mediaService.generatePresignedUrl(dto, user);
   }
 
   @Post('confirm')

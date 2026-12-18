@@ -14,30 +14,33 @@ import {
   ExecutionContext,
   UnauthorizedException,
   ForbiddenException,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { RedisProvider } from '../providers/redis.provider';
 import * as crypto from 'crypto';
 
-function isValidAdminJwt(token: string, secret: string): boolean {
+function verifyAdminJwtPayload(token: string, secret: string): any | null {
   try {
     const parts = token.split('.');
-    if (parts.length !== 3) return false;
+    if (parts.length !== 3) return null;
     const [header, payload, signature] = parts;
     const expectedSignature = crypto
       .createHmac('sha256', secret)
       .update(`${header}.${payload}`)
       .digest('base64url');
-    if (signature.length !== expectedSignature.length) return false;
+    if (signature.length !== expectedSignature.length) return null;
     const isValid = crypto.timingSafeEqual(
       Buffer.from(signature, 'utf8'),
       Buffer.from(expectedSignature, 'utf8'),
     );
-    if (!isValid) return false;
+    if (!isValid) return null;
     const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-    if (decoded.exp && decoded.exp * 1000 < Date.now()) return false;
-    return true;
+    if (!decoded?.sub) return null;
+    if (decoded.exp && decoded.exp * 1000 < Date.now()) return null;
+    return decoded;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -58,7 +61,7 @@ export function clearTenantCache(): void {
 
 @Injectable()
 export class ApiKeyGuard implements CanActivate {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, @Optional() private redis?: RedisProvider) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest();
@@ -207,6 +210,7 @@ export class ApiKeyGuard implements CanActivate {
         }
 
         request.tenant = website;
+        request.authMethod = 'api_key';
         return true;
       }
 
@@ -215,7 +219,26 @@ export class ApiKeyGuard implements CanActivate {
       if (!jwtSecret) {
         throw new UnauthorizedException('Server misconfiguration: JWT_SECRET not set');
       }
-      if (isValidAdminJwt(tokenValue, jwtSecret)) {
+      const jwtPayload = verifyAdminJwtPayload(tokenValue, jwtSecret);
+      if (jwtPayload) {
+        if (this.redis) {
+          const atHash = crypto.createHash('sha256').update(tokenValue).digest('hex');
+          const [tokRevoked, sessRevoked, userRevokedBefore] = await Promise.all([
+            this.redis.get<string>(`auth:revoked_token:${atHash}`).catch(() => null),
+            jwtPayload.sessionId
+              ? this.redis.get<string>(`auth:revoked_session:${jwtPayload.sessionId}`).catch(() => null)
+              : Promise.resolve(null),
+            this.redis.get<string>(`auth:user_revoked_all_before:${jwtPayload.sub}`).catch(() => null),
+          ]);
+          if (
+            tokRevoked ||
+            sessRevoked ||
+            (userRevokedBefore && jwtPayload.iat && jwtPayload.iat < Number(userRevokedBefore))
+          ) {
+            throw new UnauthorizedException('Admin session has been revoked');
+          }
+        }
+        request.authMethod = 'admin_jwt';
         if (websiteParam && websiteParam !== 'all') {
           const siteCacheKey = `tenant:param:${websiteParam}`;
           const cachedSite = tenantCache.get(siteCacheKey);
@@ -366,6 +389,7 @@ export class ApiKeyGuard implements CanActivate {
       }
 
       request.tenant = website;
+      request.authMethod = 'public_website';
       return true;
     }
 

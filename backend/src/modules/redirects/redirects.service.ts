@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException, Optional } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ForbiddenException, Optional } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisProvider } from '../../common/providers/redis.provider';
 import { CreateRedirectDto } from './dto/redirect.dto';
@@ -12,13 +12,39 @@ export class RedirectsService {
     @Optional() private supabaseSync?: SupabaseSyncService,
   ) {}
 
-  async findAll(websiteId?: string) {
-    const cacheKey = `admin:redirects:${websiteId || 'all'}`;
+  private isGlobalUser(user?: any): boolean {
+    if (!user) return true;
+    return Boolean(
+      user.roles?.includes('Super Admin') ||
+      user.roleAssignments?.some((ra: any) => ra.isGlobal && ra.role === 'Website Admin'),
+    );
+  }
+
+  private assertWebsiteAccess(websiteId: string, user?: any): void {
+    if (!user || this.isGlobalUser(user)) return;
+    const allowed = (user.roleAssignments || []).filter((ra: any) => ra.websiteId).map((ra: any) => ra.websiteId);
+    if (!allowed.includes(websiteId)) {
+      throw new ForbiddenException(`Access denied: you do not have permission for website "${websiteId}".`);
+    }
+  }
+
+  async findAll(websiteId?: string, user?: any) {
+    const isGlobal = this.isGlobalUser(user);
+    const userScope = !isGlobal && user ? `user:${user.id}` : 'global';
+    const cacheKey = `admin:redirects:${userScope}:${websiteId || 'all'}`;
     const cached = await this.redis.get<any>(cacheKey);
     if (cached) return cached;
 
     const where: any = {};
-    if (websiteId && websiteId !== 'all') {
+    if (!isGlobal && user) {
+      const allowed = (user.roleAssignments || []).filter((ra: any) => ra.websiteId).map((ra: any) => ra.websiteId);
+      if (websiteId && websiteId !== 'all') {
+        this.assertWebsiteAccess(websiteId, user);
+        where.websiteId = websiteId;
+      } else {
+        where.websiteId = { in: allowed };
+      }
+    } else if (websiteId && websiteId !== 'all') {
       where.websiteId = websiteId;
     }
 
@@ -35,6 +61,7 @@ export class RedirectsService {
   }
 
   async create(dto: CreateRedirectDto, user: any, ipAddress?: string) {
+    this.assertWebsiteAccess(dto.websiteId, user);
     const cleanFrom = dto.fromSlug.trim().replace(/^\/+|\/+$/g, '');
     const cleanTo = dto.toSlug.trim().replace(/^\/+|\/+$/g, '');
 
@@ -98,6 +125,7 @@ export class RedirectsService {
     if (!redirect) {
       throw new NotFoundException(`Redirect rule with ID "${id}" not found`);
     }
+    this.assertWebsiteAccess(redirect.websiteId, user);
 
     await this.prisma.redirect.delete({ where: { id } });
 

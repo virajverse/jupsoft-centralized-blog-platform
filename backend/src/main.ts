@@ -160,7 +160,7 @@ async function bootstrap() {
 
       const normalizedOrigin = origin.toLowerCase().replace(/\/+$/, '');
 
-      // 2. Allow local files (c:///, file:///, null origin from double-clicking local HTML files)
+      // 2. Reject opaque/null/file origins in production
       if (
         origin === 'null' ||
         normalizedOrigin === 'null' ||
@@ -169,29 +169,23 @@ async function bootstrap() {
         normalizedOrigin.includes('c:\\') ||
         normalizedOrigin.startsWith('c:')
       ) {
-        return callback(null, true);
+        return callback(null, false);
       }
 
-      // 3. Allow localhost & 127.0.0.1 on ANY port (http/https)
+      // 3. Allow localhost & 127.0.0.1 (parse strict URL hostname)
+      let parsedHost = '';
       try {
-        const parsed = new URL(origin);
-        const host = parsed.hostname.toLowerCase();
+        parsedHost = new URL(origin).hostname.toLowerCase();
         if (
-          host === 'localhost' ||
-          host === '127.0.0.1' ||
-          host === '0.0.0.0' ||
-          host === '::1' ||
-          host.endsWith('.localhost')
+          parsedHost === 'localhost' ||
+          parsedHost === '127.0.0.1' ||
+          parsedHost === '::1' ||
+          parsedHost.endsWith('.localhost')
         ) {
           return callback(null, true);
         }
       } catch {
-        if (
-          normalizedOrigin.includes('localhost') ||
-          normalizedOrigin.includes('127.0.0.1')
-        ) {
-          return callback(null, true);
-        }
+        return callback(null, false);
       }
 
       // Fast negative cache check: skip DB query for origins recently rejected (DoS mitigation)
@@ -200,12 +194,11 @@ async function bootstrap() {
         return callback(null, false);
       }
 
-      // 4. Instant check for platform domain (*.jupsoft.com, blogary.jupsoft.com, static origins)
+      // 4. Instant check for platform domain (strict hostname match — no substring bypass)
       if (
-        normalizedOrigin.includes('blogary.jupsoft.com') ||
-        normalizedOrigin.endsWith('.jupsoft.com') ||
-        normalizedOrigin === 'https://jupsoft.com' ||
-        normalizedOrigin === 'http://jupsoft.com' ||
+        parsedHost === 'blogary.jupsoft.com' ||
+        parsedHost.endsWith('.jupsoft.com') ||
+        parsedHost === 'jupsoft.com' ||
         staticAllowedOrigins.has(normalizedOrigin)
       ) {
         return callback(null, true);

@@ -65,7 +65,22 @@ export class MediaService {
 
   // ─── TRD §10: Step 1 — Generate pre-signed S3 PUT URL ──────────────────────
 
-  async generatePresignedUrl(dto: PresignedUrlRequestDto) {
+  async generatePresignedUrl(dto: PresignedUrlRequestDto, user?: AuthenticatedUser) {
+    if (user) {
+      const isGlobal =
+        user.roles?.includes('Super Admin') ||
+        user.roleAssignments?.some((ra) => ra.isGlobal && ra.role === 'Website Admin');
+      if (!isGlobal) {
+        const userWebsiteIds = (user.roleAssignments || [])
+          .filter((ra) => ra.websiteId)
+          .map((ra) => ra.websiteId);
+        if (!userWebsiteIds.includes(dto.websiteId)) {
+          throw new ForbiddenException(
+            `Access denied: cannot generate upload URL for website "${dto.websiteId}".`,
+          );
+        }
+      }
+    }
     const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif'];
     const lowerType = (dto.fileType || '').toLowerCase().trim();
     if (!allowedTypes.includes(lowerType)) {

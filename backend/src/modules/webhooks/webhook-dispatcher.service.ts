@@ -16,6 +16,8 @@ import { Injectable, Logger, BadRequestException, NotFoundException } from '@nes
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../prisma/prisma.service';
 import * as crypto from 'crypto';
+import * as dns from 'dns/promises';
+import * as net from 'net';
 
 export interface WebhookPayload {
   event: 'blog.published' | 'blog.updated' | 'blog.unpublished' | 'blog.archived' | 'test.ping';
@@ -130,24 +132,64 @@ export class WebhookDispatcherService {
 
     const hostname = parsed.hostname.toLowerCase();
 
-    // Reject localhost and loopback
-    if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1') {
+    const cleanHost = hostname.replace(/^\[|\]$/g, '');
+    if (
+      cleanHost === 'localhost' ||
+      cleanHost === '0.0.0.0' ||
+      cleanHost === '::' ||
+      cleanHost === '::1' ||
+      cleanHost.endsWith('.localhost') ||
+      cleanHost.endsWith('.local') ||
+      cleanHost.endsWith('.internal') ||
+      /^\d+$/.test(cleanHost) ||
+      /^0x[0-9a-f]+$/i.test(cleanHost)
+    ) {
       throw new BadRequestException('Webhook URL cannot target localhost or loopback addresses.');
     }
 
-    // Reject AWS EC2 metadata endpoint and other link-local
-    if (hostname.startsWith('169.254.')) {
-      throw new BadRequestException('Webhook URL cannot target link-local (169.254.x.x) addresses.');
+    if (this.isPrivateOrReservedIp(cleanHost)) {
+      throw new BadRequestException('Webhook URL cannot target private network, loopback, or link-local addresses.');
     }
+  }
 
-    // Reject RFC-1918 private ranges
-    const privateRanges = [
-      /^10\.\d+\.\d+\.\d+$/,
-      /^172\.(1[6-9]|2\d|3[01])\.\d+\.\d+$/,
-      /^192\.168\.\d+\.\d+$/,
-    ];
-    if (privateRanges.some((re) => re.test(hostname))) {
-      throw new BadRequestException('Webhook URL cannot target private network addresses.');
+  private isPrivateOrReservedIp(ip: string): boolean {
+    const clean = ip.replace(/^::ffff:/i, '');
+    if (!net.isIP(clean)) return false;
+    if (clean === '::1' || clean === '::' || clean.startsWith('fe80:') || clean.startsWith('fc') || clean.startsWith('fd')) {
+      return true;
+    }
+    const parts = clean.split('.').map(Number);
+    if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) return false;
+    const [a, b] = parts;
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127)
+    );
+  }
+
+  private async assertResolvedUrlSafe(url: string): Promise<void> {
+    this.assertNotInternalUrl(url);
+    try {
+      const { hostname } = new URL(url);
+      const cleanHost = hostname.replace(/^\[|\]$/g, '');
+      if (net.isIP(cleanHost)) {
+        if (this.isPrivateOrReservedIp(cleanHost)) {
+          throw new BadRequestException('Webhook URL resolved to a private/internal IP address.');
+        }
+        return;
+      }
+      const records = await dns.lookup(cleanHost, { all: true });
+      if (records.some((r) => this.isPrivateOrReservedIp(r.address))) {
+        throw new BadRequestException('Webhook hostname resolves to a private/internal IP address.');
+      }
+    } catch (err) {
+      if (err instanceof BadRequestException) throw err;
+      // Ignore ENOTFOUND / DNS errors here so fetch or test mocks handle network failure
     }
   }
 
@@ -200,7 +242,9 @@ export class WebhookDispatcherService {
         let delivered = false;
 
         try {
+          await this.assertResolvedUrlSafe(endpoint.url);
           const res = await fetch(endpoint.url, {
+            redirect: 'manual',
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -288,7 +332,7 @@ export class WebhookDispatcherService {
       };
     }
 
-    this.assertNotInternalUrl(targetUrl);
+    await this.assertResolvedUrlSafe(targetUrl);
 
     const defaultSecret = this.configService.get<string>('WEBHOOK_DEFAULT_SECRET') || 'wh_sec_jupsoft_default_revalidate_2026';
     const secret = configuredSecret?.trim() || defaultSecret;
@@ -312,6 +356,7 @@ export class WebhookDispatcherService {
       this.logger.log(`[WebhookDispatcher] Sending LIVE test ping to: ${targetUrl}`);
       const res = await fetch(targetUrl, {
         method: 'POST',
+        redirect: 'manual',
         headers: {
           'Content-Type': 'application/json',
           'x-signature': `sha256=${signature}`,
